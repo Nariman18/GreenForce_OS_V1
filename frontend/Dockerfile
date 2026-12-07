@@ -1,7 +1,7 @@
 # GreenForce OS frontend (Next.js standalone). Build context: repository root.
 #   docker build -f frontend/Dockerfile --build-arg API_INTERNAL_URL=http://backend:4000 .
 
-FROM node:26.13-alpine3.24 AS base
+FROM node:26.14-alpine3.24 AS base
 WORKDIR /app
 ENV NEXT_TELEMETRY_DISABLED=1 \
     npm_config_fund=false \
@@ -23,7 +23,7 @@ COPY shared shared
 COPY frontend frontend
 RUN npm run build -w @greenforce/shared && npm run build -w @greenforce/frontend
 
-FROM node:26.13-alpine3.24 AS runtime
+FROM node:26.14-alpine3.24 AS runtime
 ENV NODE_ENV=production \
     NEXT_TELEMETRY_DISABLED=1 \
     PORT=3000 \

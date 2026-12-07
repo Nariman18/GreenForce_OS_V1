@@ -2,7 +2,7 @@
 #   docker build -f backend/Dockerfile .                  → API runtime (default target)
 #   docker build -f backend/Dockerfile --target migrate . → migrations + demo seed job
 
-FROM node:26.13-alpine3.24 AS base
+FROM node:26.14-alpine3.24 AS base
 WORKDIR /app
 ENV npm_config_fund=false \
     npm_config_audit=false \
@@ -43,7 +43,7 @@ WORKDIR /app/backend
 CMD ["sh", "-c", "prisma migrate deploy && if [ \"${DEMO_MODE:-false}\" = \"true\" ]; then node dist/db/cli.js seed; fi"]
 
 # ── API runtime (default target) ─────────────────────────────────────────────
-FROM node:26.13-alpine3.24 AS runtime
+FROM node:26.14-alpine3.24 AS runtime
 ENV NODE_ENV=production \
     API_PORT=4000 \
     UPLOAD_DIR=/app/backend/uploads
