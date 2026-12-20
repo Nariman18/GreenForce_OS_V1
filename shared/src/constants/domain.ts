@@ -104,13 +104,15 @@ export const EVIDENCE_KIND_LABELS: Record<EvidenceKind, string> = {
   PLAN: 'Plan / report',
 };
 
-export const EVIDENCE_STATUSES = ['MISSING', 'PROVIDED', 'VERIFIED'] as const;
+/** Requirement-level evidence status. REJECTED = Green Wave rejected every document provided so far. */
+export const EVIDENCE_STATUSES = ['MISSING', 'PROVIDED', 'VERIFIED', 'REJECTED'] as const;
 export type EvidenceStatus = (typeof EVIDENCE_STATUSES)[number];
 
 export const EVIDENCE_STATUS_LABELS: Record<EvidenceStatus, string> = {
   MISSING: 'Missing',
   PROVIDED: 'Provided',
   VERIFIED: 'Verified',
+  REJECTED: 'Rejected',
 };
 
 export const MATERIAL_CATEGORIES = [

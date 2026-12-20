@@ -34,8 +34,13 @@ export default tseslint.config(
     },
   },
   {
-    files: ['backend/**/*.ts', 'shared/**/*.ts', '*.mjs', '*.js'],
+    files: ['backend/**/*.ts', 'shared/**/*.ts', '*.mjs', '*.js', 'scripts/**/*.mjs'],
     languageOptions: { globals: { ...globals.node } },
+  },
+  {
+    // Operational CLI scripts report progress on stdout.
+    files: ['scripts/**/*.mjs'],
+    rules: { 'no-console': 'off' },
   },
   {
     // Nest resolves constructor injection through emitted decorator metadata, which

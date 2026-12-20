@@ -11,6 +11,7 @@ import {
   criterion,
   editionFrom,
   limitCheck,
+  materialSwapAdjustment,
   missingFacts,
   setAside,
   undecided,
@@ -68,6 +69,8 @@ export const DK_2025_CLIMATE_LIMITS: Record<NonNullable<DkSetup['buildingType']>
 };
 export const DK_2023_CLIMATE_LIMIT = 12.0;
 export const DK_CONSTRUCTION_PROCESS_LIMIT = 1.5;
+/** BR18 LCA reference period (years). */
+export const LCA_REFERENCE_YEARS = 50;
 
 const RENOVATION_NATURES: NonNullable<DkSetup['projectNature']>[] = [
   'major_renovation',
@@ -203,15 +206,26 @@ const climateLimitRule: DkRule = {
       return setAside('In the 2023 edition the limit value applies only to new buildings over 1,000 m².');
     return applies(`New build over 1,000 m²: limit ${fmt(DK_2023_CLIMATE_LIMIT)} kg CO₂e/m²/year.`);
   },
-  check: (ctx) =>
-    limitCheck({
+  check(ctx) {
+    const declared = ctx.measurements.lcaGwpTotal;
+    const swaps = materialSwapAdjustment(
+      ctx.selectedMaterials,
+      ctx.setup.grossFloorAreaM2 ?? 1,
+      LCA_REFERENCE_YEARS,
+    );
+    const adjusted = declared === undefined ? undefined : Math.round((declared + swaps.delta) * 100) / 100;
+    return limitCheck({
       label: 'Whole-life climate impact',
-      measured: ctx.measurements.lcaGwpTotal,
+      measured: adjusted,
       limit: climateLimit(ctx) ?? DK_2023_CLIMATE_LIMIT,
       unit: 'kg CO₂e/m²/yr',
       comparator: 'lte',
       missingHint: 'Enter the LCA result (kg CO₂e/m²/year) under Setup → Measurements.',
-    }),
+      note: swaps.notes.length
+        ? `Declared LCA ${fmt(declared!)} adjusted for material swaps: ${swaps.notes.join('; ')}.`
+        : undefined,
+    });
+  },
   failAction: (_ctx, check) =>
     `Reduce climate impact by ${fmt(check.measured! - check.limit!)} kg CO₂e/m²/yr — e.g. lower-carbon concrete, a timber structure or product-specific EPDs instead of generic data (see Materials).`,
   evidence: () => [
@@ -591,8 +605,85 @@ const landsbyggefonden: DkRule = {
   ],
 };
 
+/**
+ * EIFO green investment loans (Danmarks Grønne Investeringsfond became part of EIFO in 2023). EIFO lends to
+ * commercial projects with a documentable green effect, co-financing with banks — up to 60 % of investment costs
+ * measured across its loan portfolio. Indicative eligibility only; EIFO decides each application.
+ */
+const eifoGreenLoan: DkRule = {
+  id: 'DK-FUND-EIFO',
+  code: 'EIFO green loan',
+  title: 'EIFO green investment loan',
+  category: 'funding',
+  requirement:
+    'Commercial projects with a documentable green effect can apply to EIFO for green loans or guarantees, co-financed with a bank or investor.',
+  citation:
+    'EIFO (Export and Investment Fund of Denmark) green investment mandate, formerly Danmarks Grønne Investeringsfond',
+  requiresEdition: false,
+  applicability(ctx) {
+    if (!ctx.setup.fundingRoute) return undecided([LABEL.fundingRoute]);
+    if (ctx.setup.fundingRoute !== 'private') {
+      return setAside('EIFO green loans finance commercial (privately funded) projects.');
+    }
+    return applies('Declared private (commercial) funding route.');
+  },
+  criteria(ctx) {
+    const newBuild = ctx.setup.projectNature === 'new_build';
+    const { lcaGwpTotal, energyDemandKwh, energyLabelClass } = ctx.measurements;
+    const documented = newBuild
+      ? lcaGwpTotal !== undefined && energyDemandKwh !== undefined
+      : energyDemandKwh !== undefined || energyLabelClass !== undefined;
+    return [
+      {
+        label: 'Commercial project',
+        status: criterion(ctx.setup.fundingRoute === 'private'),
+        detail: 'Declared funding route.',
+      },
+      {
+        label: 'Documentable green effect',
+        status: documented ? 'MET' : 'UNKNOWN',
+        detail: newBuild
+          ? 'New build: LCA result and energy-frame calculation declared under Measurements.'
+          : 'Existing building: energy demand or energy label declared under Measurements.',
+      },
+      {
+        label: 'Project located in Denmark',
+        status: 'MET',
+        detail: `${ctx.data.municipality} (${ctx.data.municipalityCode}).`,
+      },
+    ];
+  },
+  evidence: () => [
+    {
+      key: 'investment-plan',
+      kind: 'WORKSHEET',
+      title: 'Investment budget and financing plan',
+      description: 'Total investment, requested loan or guarantee and the co-financing split.',
+    },
+    {
+      key: 'green-effect',
+      kind: 'LCA_REPORT',
+      title: 'Green-effect documentation',
+      description: 'LCA and energy calculations showing the climate and energy effect of the project.',
+    },
+    {
+      key: 'co-financing',
+      kind: 'DECLARATION',
+      title: 'Co-financing commitment',
+      description: 'Letter of intent from the bank or investor co-financing the project.',
+    },
+    {
+      key: 'company-documents',
+      kind: 'CERTIFICATE',
+      title: 'Company registration and annual accounts',
+      description: 'CVR registration and the latest annual accounts of the borrower.',
+    },
+  ],
+};
+
 export const denmarkRuleset: Ruleset<DkContext> = {
   jurisdiction: 'DK',
+  version: '2025.07',
   basisLabel: 'Application date',
   editions: DK_EDITIONS,
   basisDate: (input) => (input.setup.jurisdiction === 'DK' ? input.setup.applicationDate : undefined),
@@ -627,5 +718,6 @@ export const denmarkRuleset: Ruleset<DkContext> = {
     structural,
     fire,
     landsbyggefonden,
+    eifoGreenLoan,
   ],
 };

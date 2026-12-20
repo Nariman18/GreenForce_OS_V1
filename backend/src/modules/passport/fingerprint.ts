@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { sha256Hex } from '../../common/hash.js';
 
 /** JSON with recursively sorted object keys, so equal content always serialises identically. */
 export function canonicalJson(value: unknown): string {
@@ -19,5 +19,4 @@ function sortKeys(value: unknown): unknown {
 }
 
 /** SHA-256 hex digest of the canonical JSON form. */
-export const fingerprint = (value: unknown): string =>
-  createHash('sha256').update(canonicalJson(value)).digest('hex');
+export const fingerprint = (value: unknown): string => sha256Hex(canonicalJson(value));

@@ -9,9 +9,12 @@ import {
   type Jurisdiction,
   type MaterialFit,
   type Readiness,
+  READINESS_FAILURE_CAP,
+  READINESS_WEIGHTS,
   REGULATORY_DISCLAIMER,
   type RequirementEvidence,
   type RuleEvaluation,
+  type RuleProvenance,
   type Verdict,
   VERDICTS,
 } from '@greenforce/shared';
@@ -23,6 +26,7 @@ import type {
   EngineMaterial,
   EvaluationInput,
   RuleDefinition,
+  RuleSignOffRecord,
   Ruleset,
 } from './types.js';
 
@@ -54,9 +58,14 @@ export function resolveEdition(
 }
 
 function evidenceStatus(items: EvidenceItem[]): RequirementEvidence['status'] {
-  if (items.some((item) => item.verified)) return 'VERIFIED';
-  return items.length ? 'PROVIDED' : 'MISSING';
+  if (items.some((item) => item.reviewStatus === 'VERIFIED')) return 'VERIFIED';
+  if (items.some((item) => item.reviewStatus === 'PROVIDED')) return 'PROVIDED';
+  return items.length ? 'REJECTED' : 'MISSING';
 }
+
+/** A requirement counts as provided once a document is waiting for or has passed Green Wave review. */
+export const isProvided = (entry: RequirementEvidence): boolean =>
+  entry.status === 'PROVIDED' || entry.status === 'VERIFIED';
 
 /**
  * Verdict precedence — the most actionable state wins:
@@ -75,7 +84,7 @@ export function computeVerdict(args: {
     return 'FAILS';
   if (criteria.some((criterion) => criterion.status === 'UNKNOWN')) return 'CANT_DECIDE';
   if (evidence.length) {
-    const provided = evidence.filter((entry) => entry.status !== 'MISSING').length;
+    const provided = evidence.filter(isProvided).length;
     if (provided === 0) return 'PROOF_MISSING';
     if (provided < evidence.length) return 'PROOF_IN_PROGRESS';
     return 'PACK_COMPLETE';
@@ -101,8 +110,13 @@ function nextAction<C>(
     }
     case 'PROOF_MISSING':
     case 'PROOF_IN_PROGRESS': {
-      const missing = evaluation.evidence.filter((entry) => entry.status === 'MISSING');
-      return `Provide: ${missing.map((entry) => entry.requirement.title).join('; ')}.`;
+      const missing = evaluation.evidence.filter((entry) => !isProvided(entry));
+      const titles = missing.map(
+        (entry) =>
+          entry.requirement.title +
+          (entry.status === 'REJECTED' ? ' (rejected — upload a corrected file)' : ''),
+      );
+      return `Provide: ${titles.join('; ')}.`;
     }
     default:
       return null;
@@ -112,26 +126,61 @@ function nextAction<C>(
 const pct = (done: number, total: number) => (total === 0 ? 100 : Math.round((done / total) * 100));
 
 /**
- * Readiness = mean of three components (brief §8):
- * rules decided (all checked rules resolved), proof in (required evidence provided),
- * computed checks passing (measurable checks that currently pass).
+ * Readiness (CTO feedback P0-03): weighted — rules decided 20%, proof 40%, computed checks passing 40%. A verified
+ * document counts fully and a provided one half, and the overall score is capped at READINESS_FAILURE_CAP while any
+ * applicable rule fails.
  */
 export function computeReadiness(rules: RuleEvaluation[]): Readiness {
   const decided = rules.filter((rule) => rule.verdict !== 'CANT_DECIDE').length;
   const applicable = rules.filter((rule) => rule.applicability === 'APPLIES');
   const requirements = applicable.flatMap((rule) => rule.evidence);
-  const proofIn = requirements.filter((entry) => entry.status !== 'MISSING').length;
+  const provided = requirements.filter(isProvided).length;
+  const verified = requirements.filter((entry) => entry.status === 'VERIFIED').length;
   const checks = applicable.filter((rule) => rule.check !== null);
   const passing = checks.filter((rule) => rule.check!.status === 'PASS').length;
+  const failing = rules.some((rule) => rule.verdict === 'FAILS');
 
-  const rulesDecided = { done: decided, total: rules.length, pct: pct(decided, rules.length) };
-  const proof = { done: proofIn, total: requirements.length, pct: pct(proofIn, requirements.length) };
-  const checksPassing = { done: passing, total: checks.length, pct: pct(passing, checks.length) };
+  const part = (done: number, total: number) => ({ done, total, pct: pct(done, total) });
+  const rulesDecided = part(decided, rules.length);
+  const proofProvided = part(provided, requirements.length);
+  const proofVerified = part(verified, requirements.length);
+  const checksPassing = part(passing, checks.length);
+  // Verified counts 1, provided-but-unverified counts 0.5.
+  const proofScore = requirements.length
+    ? (100 * (verified + 0.5 * (provided - verified))) / requirements.length
+    : 100;
+  const weighted =
+    READINESS_WEIGHTS.rulesDecided * rulesDecided.pct +
+    READINESS_WEIGHTS.proof * proofScore +
+    READINESS_WEIGHTS.checksPassing * checksPassing.pct;
+  const overall = Math.round(failing ? Math.min(weighted, READINESS_FAILURE_CAP) : weighted);
   return {
     rulesDecided,
-    proofIn: proof,
+    proofProvided,
+    proofVerified,
     checksPassing,
-    overall: Math.round((rulesDecided.pct + proof.pct + checksPassing.pct) / 3),
+    overall,
+    capped: failing && weighted > READINESS_FAILURE_CAP,
+  };
+}
+
+/** Rule version and its Head of Compliance sign-off, for cards and the passport (P1-10). */
+export function ruleProvenance(
+  rule: RuleDefinition<unknown>,
+  ruleset: Ruleset<unknown>,
+  signOffs: ReadonlyMap<string, RuleSignOffRecord>,
+): RuleProvenance {
+  const version = rule.version ?? ruleset.version;
+  const signOff = signOffs.get(rule.id);
+  if (!signOff || signOff.version !== version) {
+    return { version, status: 'NOT_SIGNED_OFF', signedOffBy: null, signedOffAt: null, nextReviewAt: null };
+  }
+  return {
+    version,
+    status: 'SIGNED_OFF',
+    signedOffBy: signOff.signedOffBy,
+    signedOffAt: signOff.signedOffAt,
+    nextReviewAt: signOff.nextReviewAt,
   };
 }
 
@@ -174,6 +223,7 @@ export function evaluate(input: EvaluationInput, now: Date = new Date()): Compli
       category: rule.category,
       requirement: rule.requirement,
       citation: rule.citation,
+      provenance: ruleProvenance(rule as RuleDefinition<unknown>, ruleset, input.ruleSignOffs),
       applicability: applicability.status,
       reason: applicability.reason,
       ...partial,

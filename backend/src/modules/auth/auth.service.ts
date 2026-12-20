@@ -1,8 +1,8 @@
 import { Inject, Injectable, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
-import type { LoginRequest, User } from '@greenforce/shared';
+import { can, type LoginRequest, PERMISSIONS, type User } from '@greenforce/shared';
 import bcrypt from 'bcryptjs';
-import type { User as UserRow } from '../../generated/prisma/client.js';
+import type { Organization, User as UserRow } from '../../generated/prisma/client.js';
 import { type Database, PRISMA } from '../../db/prisma.js';
 
 interface SessionPayload {
@@ -22,7 +22,7 @@ export class AuthService {
   ) {}
 
   async login({ email, password }: LoginRequest): Promise<{ user: User; token: string }> {
-    const row = await this.db.user.findUnique({ where: { email } });
+    const row = await this.db.user.findUnique({ where: { email }, include: { organization: true } });
     const valid = await bcrypt.compare(password, row?.passwordHash ?? DUMMY_HASH);
     if (!row || !valid) throw new UnauthorizedException('Invalid email or password');
 
@@ -38,11 +38,21 @@ export class AuthService {
     } catch {
       return null;
     }
-    const row = await this.db.user.findUnique({ where: { id: payload.sub } });
+    const row = await this.db.user.findUnique({
+      where: { id: payload.sub },
+      include: { organization: true },
+    });
     return row ? toUser(row) : null;
   }
 }
 
-function toUser(row: UserRow): User {
-  return { id: row.id, email: row.email, name: row.name, organization: row.organization };
+export function toUser(row: UserRow & { organization: Organization }): User {
+  return {
+    id: row.id,
+    email: row.email,
+    name: row.name,
+    role: row.role,
+    organization: { id: row.organization.id, name: row.organization.name, kind: row.organization.kind },
+    permissions: PERMISSIONS.filter((permission) => can(row.role, permission)),
+  };
 }

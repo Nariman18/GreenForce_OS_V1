@@ -1,10 +1,13 @@
 'use client';
 
 import {
+  type AddProjectProductRequest,
   type AuditEvent,
   apiPaths,
   type ComplianceResult,
   type CreateProjectRequest,
+  type CreateShareRequest,
+  type EntryChecklist,
   type EvidenceItem,
   type FundingResponse,
   type HealthResponse,
@@ -12,27 +15,40 @@ import {
   type LinkMaterialEvidenceRequest,
   type LivePassport,
   type LoginRequest,
-  type PassportSnapshot,
-  type PassportSnapshotSummary,
+  type PassportShare,
+  type PassportVerification,
+  type PassportVersion,
+  type PassportVersionSummary,
   type ProjectDetail,
   type ProjectMaterialsResponse,
   type ProjectMeasurements,
+  type ProjectProduct,
   type ProjectSetup,
   type ProjectSummary,
   type PropertyCandidate,
   type PropertyPreview,
+  type SelectMaterialRequest,
+  type ShareAccess,
+  type SharedPassport,
+  type SubmissionSummary,
+  type SubmitForReviewRequest,
+  type SustainabilityScore,
   type User,
 } from '@greenforce/shared';
 import {
   keepPreviousData,
   type QueryClient,
+  type QueryKey,
   useMutation,
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query';
 import { api } from './api-client';
 
-/** Query keys. Everything derived from one project is keyed under ['project', id] so it can be invalidated together. */
+/**
+ * Query keys. Everything derived from one project is keyed under ['project', id] and everything in the Green Wave
+ * console under ['admin'], so each can be invalidated together.
+ */
 export const queryKeys = {
   me: ['me'] as const,
   health: ['health'] as const,
@@ -42,25 +58,48 @@ export const queryKeys = {
     ['property-preview', jurisdiction, sourceRef] as const,
   project: (id: string) => ['project', id] as const,
   compliance: (id: string) => ['project', id, 'compliance'] as const,
+  sustainability: (id: string) => ['project', id, 'sustainability'] as const,
   materials: (id: string) => ['project', id, 'materials'] as const,
+  products: (id: string) => ['project', id, 'products'] as const,
   funding: (id: string) => ['project', id, 'funding'] as const,
+  checklist: (id: string) => ['project', id, 'checklist'] as const,
+  submissions: (id: string) => ['project', id, 'submissions'] as const,
   passport: (id: string) => ['project', id, 'passport'] as const,
-  snapshots: (id: string) => ['project', id, 'snapshots'] as const,
-  snapshot: (id: string, version: number) => ['project', id, 'snapshots', version] as const,
+  versions: (id: string) => ['project', id, 'versions'] as const,
+  version: (id: string, version: number) => ['project', id, 'versions', version] as const,
+  shares: (id: string) => ['project', id, 'shares'] as const,
+  shareAccesses: (id: string, shareId: string) => ['project', id, 'shares', shareId] as const,
   history: (id: string) => ['project', id, 'history'] as const,
+  admin: ['admin'] as const,
+  publicVerify: (greenforceId: string, version: number) =>
+    ['public', 'verify', greenforceId, version] as const,
+  publicShare: (token: string) => ['public', 'share', token] as const,
 };
 
-/** Any change to a project can change its verdicts, readiness, passport and the dashboard. */
+/** Any change to a project can change its verdicts, readiness, passport, review state and the dashboard. */
 export function invalidateProject(queryClient: QueryClient, id: string) {
   return Promise.all([
     queryClient.invalidateQueries({ queryKey: queryKeys.project(id) }),
     queryClient.invalidateQueries({ queryKey: queryKeys.projects }),
+    queryClient.invalidateQueries({ queryKey: queryKeys.admin }),
   ]);
 }
 
+/** A mutation on one project: on success everything derived from that project is refetched. */
+export function useProjectMutation<TVariables = void, TData = unknown>(
+  id: string,
+  mutationFn: (variables: TVariables) => Promise<TData>,
+) {
+  const queryClient = useQueryClient();
+  return useMutation({ mutationFn, onSuccess: () => invalidateProject(queryClient, id) });
+}
+
+const useGet = <T>(queryKey: QueryKey, path: string, enabled = true) =>
+  useQuery({ queryKey, queryFn: () => api.get<T>(path), enabled });
+
 /* ── Session ─────────────────────────────────────────────────────────── */
 
-export const useMe = () => useQuery({ queryKey: queryKeys.me, queryFn: () => api.get<User>(apiPaths.me()) });
+export const useMe = () => useGet<User>(queryKeys.me, apiPaths.me());
 
 export const useHealth = () =>
   useQuery({
@@ -107,17 +146,15 @@ export const usePropertySearch = (jurisdiction: Jurisdiction, q: string) =>
   });
 
 export const usePropertyPreview = (jurisdiction: Jurisdiction, sourceRef: string | null) =>
-  useQuery({
-    queryKey: queryKeys.preview(jurisdiction, sourceRef ?? ''),
-    queryFn: () => api.get<PropertyPreview>(apiPaths.propertyResolve(jurisdiction, sourceRef!)),
-    enabled: sourceRef !== null,
-  });
+  useGet<PropertyPreview>(
+    queryKeys.preview(jurisdiction, sourceRef ?? ''),
+    apiPaths.propertyResolve(jurisdiction, sourceRef ?? ''),
+    sourceRef !== null,
+  );
 
-export const useProjects = () =>
-  useQuery({ queryKey: queryKeys.projects, queryFn: () => api.get<ProjectSummary[]>(apiPaths.projects()) });
+export const useProjects = () => useGet<ProjectSummary[]>(queryKeys.projects, apiPaths.projects());
 
-export const useProject = (id: string) =>
-  useQuery({ queryKey: queryKeys.project(id), queryFn: () => api.get<ProjectDetail>(apiPaths.project(id)) });
+export const useProject = (id: string) => useGet<ProjectDetail>(queryKeys.project(id), apiPaths.project(id));
 
 export function useCreateProject() {
   const queryClient = useQueryClient();
@@ -130,122 +167,138 @@ export function useCreateProject() {
   });
 }
 
-export function useSaveSetup(id: string) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (setup: ProjectSetup) => api.put<ProjectDetail>(apiPaths.projectSetup(id), setup),
-    onSuccess: () => invalidateProject(queryClient, id),
-  });
-}
+export const useSaveSetup = (id: string) =>
+  useProjectMutation(id, (setup: ProjectSetup) => api.put<ProjectDetail>(apiPaths.projectSetup(id), setup));
 
-export function useSaveMeasurements(id: string) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (measurements: ProjectMeasurements) =>
-      api.put<ProjectDetail>(apiPaths.projectMeasurements(id), measurements),
-    onSuccess: () => invalidateProject(queryClient, id),
-  });
-}
+export const useSaveMeasurements = (id: string) =>
+  useProjectMutation(id, (measurements: ProjectMeasurements) =>
+    api.put<ProjectDetail>(apiPaths.projectMeasurements(id), measurements),
+  );
 
-/* ── Compliance, evidence, materials, funding, passport ──────────────── */
+/* ── Compliance, sustainability, evidence ────────────────────────────── */
 
 export const useCompliance = (id: string) =>
-  useQuery({
-    queryKey: queryKeys.compliance(id),
-    queryFn: () => api.get<ComplianceResult>(apiPaths.compliance(id)),
+  useGet<ComplianceResult>(queryKeys.compliance(id), apiPaths.compliance(id));
+
+export const useSustainability = (id: string) =>
+  useGet<SustainabilityScore>(queryKeys.sustainability(id), apiPaths.sustainability(id));
+
+export const useUploadEvidence = (id: string) =>
+  useProjectMutation(id, (input: { ruleId: string; requirementKey: string; file: File; note?: string }) => {
+    const form = new FormData();
+    form.set('ruleId', input.ruleId);
+    form.set('requirementKey', input.requirementKey);
+    if (input.note) form.set('note', input.note);
+    form.set('file', input.file);
+    return api.post<EvidenceItem>(apiPaths.evidence(id), form);
   });
 
-export function useUploadEvidence(id: string) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (input: { ruleId: string; requirementKey: string; file: File; note?: string }) => {
-      const form = new FormData();
-      form.set('ruleId', input.ruleId);
-      form.set('requirementKey', input.requirementKey);
-      if (input.note) form.set('note', input.note);
-      form.set('file', input.file);
-      return api.post<EvidenceItem>(apiPaths.evidence(id), form);
-    },
-    onSuccess: () => invalidateProject(queryClient, id),
-  });
-}
+export const useLinkMaterialEvidence = (id: string) =>
+  useProjectMutation(id, (body: LinkMaterialEvidenceRequest) =>
+    api.post<EvidenceItem>(apiPaths.evidenceLinkMaterial(id), body),
+  );
 
-export function useLinkMaterialEvidence(id: string) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (body: LinkMaterialEvidenceRequest) =>
-      api.post<EvidenceItem>(apiPaths.evidenceLinkMaterial(id), body),
-    onSuccess: () => invalidateProject(queryClient, id),
-  });
-}
+export const useRemoveEvidence = (id: string) =>
+  useProjectMutation(id, (evidenceId: string) => api.delete<void>(apiPaths.evidenceItem(id, evidenceId)));
 
-export function useVerifyEvidence(id: string) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: ({ evidenceId, verified }: { evidenceId: string; verified: boolean }) =>
-      api.patch<EvidenceItem>(apiPaths.evidenceVerify(id, evidenceId), { verified }),
-    onSuccess: () => invalidateProject(queryClient, id),
-  });
-}
-
-export function useRemoveEvidence(id: string) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (evidenceId: string) => api.delete<void>(apiPaths.evidenceItem(id, evidenceId)),
-    onSuccess: () => invalidateProject(queryClient, id),
-  });
-}
+/* ── Materials, products, funding ────────────────────────────────────── */
 
 export const useProjectMaterials = (id: string) =>
-  useQuery({
-    queryKey: queryKeys.materials(id),
-    queryFn: () => api.get<ProjectMaterialsResponse>(apiPaths.projectMaterials(id)),
-  });
+  useGet<ProjectMaterialsResponse>(queryKeys.materials(id), apiPaths.projectMaterials(id));
 
-export function useToggleMaterial(id: string) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: ({ materialId, select }: { materialId: string; select: boolean }) =>
-      select
-        ? api.post<ProjectMaterialsResponse>(apiPaths.projectMaterial(id, materialId))
-        : api.delete<ProjectMaterialsResponse>(apiPaths.projectMaterial(id, materialId)),
-    onSuccess: async (data) => {
-      queryClient.setQueryData(queryKeys.materials(id), data);
-      await invalidateProject(queryClient, id);
-    },
-  });
-}
+export const useSelectMaterial = (id: string) =>
+  useProjectMutation(id, ({ materialId, ...body }: SelectMaterialRequest & { materialId: string }) =>
+    api.post<ProjectMaterialsResponse>(apiPaths.projectMaterial(id, materialId), body),
+  );
+
+export const useDeselectMaterial = (id: string) =>
+  useProjectMutation(id, (materialId: string) =>
+    api.delete<ProjectMaterialsResponse>(apiPaths.projectMaterial(id, materialId)),
+  );
+
+export const useSwapMaterial = (id: string) =>
+  useProjectMutation(id, ({ materialId, toMaterialId }: { materialId: string; toMaterialId: string }) =>
+    api.post<ProjectMaterialsResponse>(apiPaths.projectMaterialSwap(id, materialId), { toMaterialId }),
+  );
+
+export const useProducts = (id: string) =>
+  useGet<ProjectProduct[]>(queryKeys.products(id), apiPaths.projectProducts(id));
+
+export const useAddProduct = (id: string) =>
+  useProjectMutation(id, (body: AddProjectProductRequest) =>
+    api.post<ProjectProduct>(apiPaths.projectProducts(id), body),
+  );
+
+export const useRemoveProduct = (id: string) =>
+  useProjectMutation(id, (productId: string) => api.delete<void>(apiPaths.projectProduct(id, productId)));
 
 export const useFunding = (id: string) =>
-  useQuery({
-    queryKey: queryKeys.funding(id),
-    queryFn: () => api.get<FundingResponse>(apiPaths.funding(id)),
-  });
+  useGet<FundingResponse>(queryKeys.funding(id), apiPaths.funding(id));
+
+/* ── Green Wave review (client side) ─────────────────────────────────── */
+
+export const useChecklist = (id: string) =>
+  useGet<EntryChecklist>(queryKeys.checklist(id), apiPaths.submissionChecklist(id));
+
+export const useSubmissions = (id: string) =>
+  useGet<SubmissionSummary[]>(queryKeys.submissions(id), apiPaths.submissions(id));
+
+export const useSubmitForReview = (id: string) =>
+  useProjectMutation(id, (body: SubmitForReviewRequest) =>
+    api.post<SubmissionSummary>(apiPaths.submissions(id), body),
+  );
+
+export const useWithdrawSubmission = (id: string) =>
+  useProjectMutation(id, () => api.post<SubmissionSummary>(apiPaths.withdrawSubmission(id)));
+
+/* ── Passport ────────────────────────────────────────────────────────── */
 
 export const usePassport = (id: string) =>
-  useQuery({ queryKey: queryKeys.passport(id), queryFn: () => api.get<LivePassport>(apiPaths.passport(id)) });
+  useGet<LivePassport>(queryKeys.passport(id), apiPaths.passport(id));
 
-export const useSnapshots = (id: string) =>
+export const useVersions = (id: string) =>
+  useGet<PassportVersionSummary[]>(queryKeys.versions(id), apiPaths.passportVersions(id));
+
+export const useVersion = (id: string, version: number | null) =>
+  useGet<PassportVersion>(
+    queryKeys.version(id, version ?? 0),
+    apiPaths.passportVersion(id, version ?? 0),
+    version !== null,
+  );
+
+export const useShares = (id: string) =>
+  useGet<PassportShare[]>(queryKeys.shares(id), apiPaths.passportShares(id));
+
+export const useShareAccesses = (id: string, shareId: string | null) =>
+  useGet<ShareAccess[]>(
+    queryKeys.shareAccesses(id, shareId ?? ''),
+    apiPaths.passportShareAccesses(id, shareId ?? ''),
+    shareId !== null,
+  );
+
+export const useCreateShare = (id: string) =>
+  useProjectMutation(id, (body: CreateShareRequest) =>
+    api.post<PassportShare>(apiPaths.passportShares(id), body),
+  );
+
+export const useRevokeShare = (id: string) =>
+  useProjectMutation(id, (shareId: string) => api.delete<void>(apiPaths.passportShare(id, shareId)));
+
+export const useHistory = (id: string) => useGet<AuditEvent[]>(queryKeys.history(id), apiPaths.history(id));
+
+/* ── Public (no session) ─────────────────────────────────────────────── */
+
+export const usePublicVerification = (greenforceId: string, version: number) =>
+  useGet<PassportVerification>(
+    queryKeys.publicVerify(greenforceId, version),
+    apiPaths.publicVerify(greenforceId, version),
+  );
+
+/** Opening a share link is logged server-side, so it is fetched once and never refetched in the background. */
+export const useSharedPassport = (token: string) =>
   useQuery({
-    queryKey: queryKeys.snapshots(id),
-    queryFn: () => api.get<PassportSnapshotSummary[]>(apiPaths.passportSnapshots(id)),
+    queryKey: queryKeys.publicShare(token),
+    queryFn: () => api.get<SharedPassport>(apiPaths.publicShare(token)),
+    staleTime: Infinity,
+    retry: false,
   });
-
-export const useSnapshot = (id: string, version: number | null) =>
-  useQuery({
-    queryKey: queryKeys.snapshot(id, version ?? 0),
-    queryFn: () => api.get<PassportSnapshot>(apiPaths.passportSnapshot(id, version!)),
-    enabled: version !== null,
-  });
-
-export function useIssueSnapshot(id: string) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (note: string) =>
-      api.post<PassportSnapshotSummary>(apiPaths.passportSnapshots(id), note ? { note } : {}),
-    onSuccess: () => invalidateProject(queryClient, id),
-  });
-}
-
-export const useHistory = (id: string) =>
-  useQuery({ queryKey: queryKeys.history(id), queryFn: () => api.get<AuditEvent[]>(apiPaths.history(id)) });

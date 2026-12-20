@@ -1,10 +1,19 @@
-import { type CanActivate, type ExecutionContext, Injectable, UnauthorizedException } from '@nestjs/common';
+import {
+  type CanActivate,
+  type ExecutionContext,
+  ForbiddenException,
+  Injectable,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { SESSION_COOKIE_NAME } from '@greenforce/shared';
-import { type AuthenticatedRequest, IS_PUBLIC } from './auth.decorators.js';
+import { can, type Permission, SESSION_COOKIE_NAME } from '@greenforce/shared';
+import { type AuthenticatedRequest, IS_PUBLIC, REQUIRED_PERMISSIONS } from './auth.decorators.js';
 import { AuthService } from './auth.service.js';
 
-/** Global guard: every route requires a valid session cookie unless marked @Public(). */
+/**
+ * Global guard: every route requires a valid session cookie unless marked @Public(), and the user's role must grant
+ * every permission declared with @RequirePermission() on the handler or controller.
+ */
 @Injectable()
 export class AuthGuard implements CanActivate {
   constructor(
@@ -25,6 +34,13 @@ export class AuthGuard implements CanActivate {
     if (!user) throw new UnauthorizedException('Sign in to continue');
 
     request.user = user;
+
+    const required = this.reflector.getAllAndMerge<Permission[]>(REQUIRED_PERMISSIONS, [
+      context.getHandler(),
+      context.getClass(),
+    ]);
+    const missing = required.filter((permission) => !can(user.role, permission));
+    if (missing.length) throw new ForbiddenException('Your role does not allow this action');
     return true;
   }
 }

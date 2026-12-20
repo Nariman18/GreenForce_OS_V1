@@ -94,13 +94,13 @@ export async function createTestApp(env: Record<string, string> = {}): Promise<T
 
   try {
     await applyMigrations(db, schema);
-    await seedDemo(db, loadConfig());
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(PRISMA)
       .useValue(db)
       .compile();
     app = configureApp(moduleRef.createNestApplication({ logger: false }));
     await app.init();
+    await seedDemo(db, loadConfig(), app);
   } catch (error) {
     await close();
     throw error;

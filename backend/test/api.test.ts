@@ -1,30 +1,56 @@
 import { createHash } from 'node:crypto';
 import {
   type ComplianceResult,
+  type EntryChecklist,
   type EvidenceItem,
   type LivePassport,
+  type PassportShare,
+  type PassportVerification,
   type ProjectDetail,
   type ProjectMaterialsResponse,
   type ProjectSummary,
+  type QueueItem,
+  type ReviewWorkspace,
   SESSION_COOKIE_NAME,
+  type SustainabilityScore,
 } from '@greenforce/shared';
 import bcrypt from 'bcryptjs';
 import request from 'supertest';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { demoPdf } from '../src/db/seed/demo-pdf.js';
+import { DEMO_STAFF } from '../src/db/seed/seed.js';
 import { createTestApp, DEMO_EMAIL, DEMO_PASSWORD, type TestContext } from './test-app.js';
 
 const API = '/api/v1';
 let ctx: TestContext;
 let agent: ReturnType<typeof request.agent>;
+let head: ReturnType<typeof request.agent>;
+let analyst: ReturnType<typeof request.agent>;
+let gwAdmin: ReturnType<typeof request.agent>;
 let projectId: string;
 
 const http = () => ctx.app.getHttpServer();
+const staffEmail = (role: string) => DEMO_STAFF.find((member) => member.role === role)!.email;
+const sampleDoc = (title: string) =>
+  demoPdf({ title, reference: 'Doc. TEST-1', issuer: 'Test', subject: 'Test project', sections: [] });
+
+async function login(email: string) {
+  const session = request.agent(http());
+  await session.post(`${API}/auth/login`).send({ email, password: DEMO_PASSWORD }).expect(200);
+  return session;
+}
+
+async function projectNamed(prefix: string): Promise<string> {
+  const list = (await agent.get(`${API}/projects`).expect(200)).body as ProjectSummary[];
+  return list.find((project) => project.name.startsWith(prefix))!.id;
+}
 
 beforeAll(async () => {
   ctx = await createTestApp();
-  agent = request.agent(http());
-  await agent.post(`${API}/auth/login`).send({ email: DEMO_EMAIL, password: DEMO_PASSWORD }).expect(200);
+  agent = await login(DEMO_EMAIL);
+  head = await login(staffEmail('GW_HEAD'));
+  analyst = await login(staffEmail('GW_ANALYST'));
+  gwAdmin = await login(staffEmail('GW_ADMIN'));
 });
 
 afterAll(async () => {
@@ -170,8 +196,8 @@ describe('primary journey — German building documentation', () => {
     expect(res.body.message).toMatch(/This project is in DE/);
   });
 
-  it('uploads, fingerprints, verifies, downloads and removes evidence', async () => {
-    const pdf = demoPdf('Fire strategy', ['State-specific fire review.']);
+  it('uploads, fingerprints, downloads and removes evidence — but never lets the client verify it', async () => {
+    const pdf = sampleDoc('Fire strategy');
     const res = await agent
       .post(`${API}/projects/${projectId}/evidence`)
       .field('ruleId', 'DE-FIRE')
@@ -185,11 +211,13 @@ describe('primary journey — German building documentation', () => {
     const compliance = (await agent.get(`${API}/projects/${projectId}/compliance`)).body as ComplianceResult;
     expect(compliance.rules.find((rule) => rule.ruleId === 'DE-FIRE')!.verdict).toBe('PROOF_IN_PROGRESS');
 
-    const verified = await agent
+    expect(item.reviewStatus).toBe('PROVIDED');
+
+    // P0-01: verification is reviewer-only.
+    await agent
       .patch(`${API}/projects/${projectId}/evidence/${item.id}/verify`)
-      .send({ verified: true })
-      .expect(200);
-    expect(verified.body.verified).toBe(true);
+      .send({ status: 'VERIFIED' })
+      .expect(403);
 
     const download = await agent
       .get(`${API}/projects/${projectId}/evidence/${item.id}/file`)
@@ -220,7 +248,7 @@ describe('primary journey — German building documentation', () => {
       .post(`${API}/projects/${projectId}/evidence`)
       .field('ruleId', 'DE-FLOOD')
       .field('requirementKey', 'flood-assessment')
-      .attach('file', demoPdf('x', []), { filename: 'x.pdf', contentType: 'application/pdf' })
+      .attach('file', sampleDoc('x'), { filename: 'x.pdf', contentType: 'application/pdf' })
       .expect(400);
   });
 
@@ -258,62 +286,51 @@ describe('primary journey — German building documentation', () => {
       .expect(400);
   });
 
-  it('issues hash-chained passport versions', async () => {
+  it('keeps the client passport a deterministic draft — no self-issued versions', async () => {
     const live1 = (await agent.get(`${API}/projects/${projectId}/passport`).expect(200)).body as LivePassport;
     const live2 = (await agent.get(`${API}/projects/${projectId}/passport`).expect(200)).body as LivePassport;
     expect(live1.fingerprint).toMatch(/^[a-f0-9]{64}$/);
     expect(live2.fingerprint).toBe(live1.fingerprint);
-    expect(live1.changedSinceLatestSnapshot).toBe(true);
+    expect(live1).toMatchObject({ draft: true, latestVerified: null, changedSinceLatestVerified: true });
     expect(live1.content.statement.audience).toContain('Lender');
+    expect(live1.content.euCore).toMatchObject({
+      version: 'eu-core/1',
+      propertyIdentity: { nationalScheme: 'ALKIS cadastral parcel' },
+    });
+    expect(live1.content.nationalPack).toMatchObject({ country: 'DE', status: 'DEMO' });
 
-    const v1 = (
-      await agent
-        .post(`${API}/projects/${projectId}/passport/snapshots`)
-        .send({ note: 'For local Bauaufsicht' })
-        .expect(201)
-    ).body;
-    expect(v1).toMatchObject({ version: 1, fingerprint: live1.fingerprint, previousFingerprint: null });
-
-    const unchanged = (await agent.get(`${API}/projects/${projectId}/passport`)).body as LivePassport;
-    expect(unchanged.changedSinceLatestSnapshot).toBe(false);
-
-    await agent
-      .put(`${API}/projects/${projectId}/measurements`)
-      .send({ jurisdiction: 'DE', energyDemandKwh: 65 })
-      .expect(200);
-    const v2 = (await agent.post(`${API}/projects/${projectId}/passport/snapshots`).send({}).expect(201))
-      .body;
-    expect(v2.version).toBe(2);
-    expect(v2.previousFingerprint).toBe(v1.fingerprint);
-    expect(v2.fingerprint).not.toBe(v1.fingerprint);
-
-    const frozen = await agent.get(`${API}/projects/${projectId}/passport/snapshots/1`).expect(200);
-    expect(frozen.body.content.measurements.energyDemandKwh).toBe(45);
-    await agent.get(`${API}/projects/${projectId}/passport/snapshots/9`).expect(404);
+    await agent.post(`${API}/projects/${projectId}/passport/snapshots`).send({}).expect(404);
+    expect((await agent.get(`${API}/projects/${projectId}/passport/versions`).expect(200)).body).toEqual([]);
   });
 
   it('records the project history', async () => {
     const res = await agent.get(`${API}/projects/${projectId}/history`).expect(200);
     const types = (res.body as { type: string }[]).map((event) => event.type);
     expect(types).toEqual(
-      expect.arrayContaining([
-        'project.created',
-        'evidence.uploaded',
-        'material.selected',
-        'passport.issued',
-      ]),
+      expect.arrayContaining(['project.created', 'evidence.uploaded', 'material.selected']),
     );
   });
 });
 
-describe('funding', () => {
-  it('evaluates Landsbyggefonden for the Tingbjerg renovation', async () => {
-    const list = (await agent.get(`${API}/projects`)).body as ProjectSummary[];
-    const id = list.find((project) => project.name.startsWith('Tingbjerg'))!.id;
-    const res = await agent.get(`${API}/projects/${id}/funding`).expect(200);
-    const [program] = res.body.programs;
-    expect(program).toMatchObject({ status: 'ELIGIBLE', verdict: 'PROOF_IN_PROGRESS' });
-    expect(program.informationRequirements).toHaveLength(5);
+describe('funding (P1-08)', () => {
+  it('finds Landsbyggefonden for the Tingbjerg renovation with its paperwork', async () => {
+    const res = await agent.get(`${API}/projects/${await projectNamed('Tingbjerg')}/funding`).expect(200);
+    expect(res.body.programs).toHaveLength(1);
+    expect(res.body.programs[0]).toMatchObject({
+      programId: 'dk-landsbyggefonden-renovation',
+      status: 'ELIGIBLE',
+    });
+    expect(res.body.programs[0].informationRequirements).toHaveLength(5);
+    expect(res.body.notApplicable.map((entry: { name: string }) => entry.name)).toContain(
+      'EIFO — green investment loan',
+    );
+  });
+
+  it('finds the EIFO green loan for the Nordhavn office', async () => {
+    const res = await agent.get(`${API}/projects/${await projectNamed('Nordhavn')}/funding`).expect(200);
+    expect(res.body.programs).toHaveLength(1);
+    expect(res.body.programs[0]).toMatchObject({ programId: 'dk-eifo-green-investment', status: 'ELIGIBLE' });
+    expect(res.body.programs[0].informationRequirements).toHaveLength(4);
   });
 
   it('has no funding programs for Germany yet', async () => {
@@ -322,13 +339,339 @@ describe('funding', () => {
   });
 });
 
+describe('materials & sustainability', () => {
+  it('suggests a swap for the expired-EPD concrete; swapping re-runs the climate check', async () => {
+    const id = await projectNamed('Nordhavn');
+    const recs = (await agent.get(`${API}/projects/${id}/materials`).expect(200))
+      .body as ProjectMaterialsResponse;
+    const cemI = recs.recommendations.find((entry) => entry.material.name.includes('CEM I'))!;
+    expect(cemI).toMatchObject({ selected: true, quantity: 1450 });
+    expect(cemI.swapTo?.name).toContain('Low-carbon');
+
+    const before = (await agent.get(`${API}/projects/${id}/compliance`)).body as ComplianceResult;
+    await agent
+      .post(`${API}/projects/${id}/materials/${cemI.material.id}/swap`)
+      .send({ toMaterialId: cemI.swapTo!.materialId })
+      .expect(201);
+    const after = (await agent.get(`${API}/projects/${id}/compliance`)).body as ComplianceResult;
+    const limit = after.rules.find((rule) => rule.ruleId === 'DK-LCA-LIMIT')!;
+    expect(limit.check?.measured).toBeCloseTo(7.35, 2);
+    expect(limit.verdict).not.toBe('FAILS');
+    expect(after.readiness.overall).toBeGreaterThan(before.readiness.overall);
+  });
+
+  it('grades sustainability A–G as a preview, counting unrated suppliers as 25', async () => {
+    const score = (
+      await agent.get(`${API}/projects/${await projectNamed('Nordhavn')}/sustainability`).expect(200)
+    ).body as SustainabilityScore;
+    expect(score.preview).toBe(true);
+    expect(score.grade).toMatch(/^[A-G]$/);
+    expect(score.pillars.map((pillar) => pillar.weight)).toEqual([0.35, 0.25, 0.25, 0.15]);
+    expect(score.pillars.find((pillar) => pillar.key === 'supplierEsg')?.score).toBe(25);
+    expect(score.flags.some((flag) => flag.includes('no EcoVadis rating'))).toBe(true);
+  });
+
+  it('adds an energy-labelled product from EPREL', async () => {
+    const id = await projectNamed('Nordhavn');
+    const realFetch = globalThis.fetch;
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith('/product/1458203')) {
+        return Response.json({
+          productGroup: 'lightsources',
+          supplierOrTrademark: 'Unison',
+          modelIdentifier: '4433640',
+          energyClass: 'F',
+          energyClassRange: 'A_G',
+          status: 'PUBLISHED',
+        });
+      }
+      if (url.endsWith('/product/999')) return Response.json({ code: 'NOT_FOUND' }, { status: 404 });
+      if (url.endsWith('/product-groups'))
+        return Response.json([{ url_code: 'lightsources', name: 'Light sources' }]);
+      return realFetch(input, init);
+    });
+    try {
+      const added = await agent
+        .post(`${API}/projects/${id}/products`)
+        .send({ registrationNumber: '1458203', label: 'LED tube, open-plan office' })
+        .expect(201);
+      expect(added.body).toMatchObject({
+        product: {
+          energyClass: 'F',
+          productGroupName: 'Light sources',
+          scale: ['A', 'B', 'C', 'D', 'E', 'F', 'G'],
+        },
+        normalisedScore: 17,
+      });
+      await agent
+        .post(`${API}/projects/${id}/products`)
+        .send({ registrationNumber: '999', label: 'Unknown' })
+        .expect(400);
+      const passport = (await agent.get(`${API}/projects/${id}/passport`)).body as LivePassport;
+      expect(passport.content.euCore.energyRelatedProducts[0]).toMatchObject({
+        energyClass: 'F',
+        scale: 'A–G',
+      });
+    } finally {
+      fetchMock.mockRestore();
+    }
+  });
+});
+
+describe('review gate (P0-02, §2)', () => {
+  let tingbjerg: string;
+  let submissionId: string;
+  let workspace: ReviewWorkspace;
+
+  beforeAll(async () => {
+    tingbjerg = await projectNamed('Tingbjerg');
+  });
+
+  it('locks the submitted project: read-only for the client (409)', async () => {
+    const detail = (await agent.get(`${API}/projects/${tingbjerg}`).expect(200)).body as ProjectDetail;
+    expect(detail.review).toMatchObject({ state: 'AWAITING_REVIEW', locked: true });
+    expect(detail.review.current).toMatchObject({ status: 'SUBMITTED', requiresSecondApproval: false });
+    expect(detail.review.current!.snapshotFingerprint).toMatch(/^[a-f0-9]{64}$/);
+    submissionId = detail.review.current!.id;
+
+    const res = await agent.put(`${API}/projects/${tingbjerg}/setup`).send(detail.setup).expect(409);
+    expect(res.body.message).toMatch(/read-only while Green Wave reviews submission #1/);
+    const checklist = (await agent.get(`${API}/projects/${tingbjerg}/submission-checklist`))
+      .body as EntryChecklist;
+    expect(checklist.items.find((item) => item.key === 'not_locked')?.met).toBe(false);
+  });
+
+  it('keeps staff tools away from clients and project edits away from staff', async () => {
+    await agent.get(`${API}/admin/queue`).expect(403);
+    await agent.get(`${API}/admin/submissions/${submissionId}`).expect(403);
+    await analyst.put(`${API}/projects/${projectId}/measurements`).send({ jurisdiction: 'DE' }).expect(403);
+    expect(
+      ((await analyst.get(`${API}/projects`).expect(200)).body as ProjectSummary[]).length,
+    ).toBeGreaterThan(3);
+  });
+
+  it('shows the submission in the queue with its deadline', async () => {
+    const queue = (await analyst.get(`${API}/admin/queue?tab=new`).expect(200)).body as QueueItem[];
+    const item = queue.find((entry) => entry.submission.id === submissionId)!;
+    expect(item.organization.tier).toBe('BLOOM');
+    expect(item.submission.hoursRemaining).toBeGreaterThan(60);
+    expect(item.sustainability?.grade).toMatch(/^[A-G]$/);
+  });
+
+  it('reviews items: accepts passing rules, queries one, verifies documents (needs notes for queries)', async () => {
+    workspace = (await analyst.get(`${API}/admin/submissions/${submissionId}`).expect(200)).body;
+    expect(workspace.canDecide.approve).toBe(false);
+    const accepted = (
+      await analyst.post(`${API}/admin/submissions/${submissionId}/accept-passing`).expect(200)
+    ).body;
+    expect(accepted.accepted).toBeGreaterThanOrEqual(0);
+
+    await analyst
+      .put(`${API}/admin/submissions/${submissionId}/rules/DK-ENERGY-RENO`)
+      .send({ decision: 'QUERIED' })
+      .expect(400);
+    await analyst
+      .put(`${API}/admin/submissions/${submissionId}/rules/DK-ENERGY-RENO`)
+      .send({ decision: 'QUERIED', note: 'Add the roof U-value calculation.' })
+      .expect(200);
+
+    const evidence = (await agent.get(`${API}/projects/${tingbjerg}/compliance`)).body as ComplianceResult;
+    const items = evidence.rules.flatMap((rule) => rule.evidence.flatMap((entry) => entry.items));
+    for (const item of items) {
+      await analyst
+        .put(`${API}/admin/submissions/${submissionId}/evidence/${item.id}`)
+        .send({ status: 'VERIFIED' })
+        .expect(204);
+    }
+    const detail = (await agent.get(`${API}/projects/${tingbjerg}`)).body as ProjectDetail;
+    expect(detail.review.current?.status).toBe('IN_REVIEW');
+    const after = (await agent.get(`${API}/projects/${tingbjerg}/compliance`)).body as ComplianceResult;
+    expect(after.readiness.proofVerified.done).toBe(after.readiness.proofProvided.done);
+  });
+
+  it('lets only approvers approve, and sends queried items back to the client', async () => {
+    await analyst.post(`${API}/admin/submissions/${submissionId}/approve`).send({}).expect(403);
+    await head.post(`${API}/admin/submissions/${submissionId}/approve`).send({}).expect(409);
+
+    const changed = await analyst
+      .post(`${API}/admin/submissions/${submissionId}/request-changes`)
+      .send({ message: 'One query on the energy documentation.' })
+      .expect(200);
+    expect(changed.body.status).toBe('CHANGES_REQUESTED');
+    expect(changed.body.changeRequests).toEqual([
+      expect.objectContaining({
+        kind: 'rule',
+        ruleId: 'DK-ENERGY-RENO',
+        note: 'Add the roof U-value calculation.',
+      }),
+    ]);
+    const detail = (await agent.get(`${API}/projects/${tingbjerg}`)).body as ProjectDetail;
+    expect(detail.review).toMatchObject({ state: 'CHANGES_REQUESTED', locked: false });
+  });
+
+  it('accepts a resubmission and needs a different second approver for higher-consequence projects', async () => {
+    const resubmitted = await agent
+      .post(`${API}/projects/${tingbjerg}/submissions`)
+      .send({ message: 'Roof U-value added to the energy note.' })
+      .expect(201);
+    expect(resubmitted.body).toMatchObject({ number: 2, resubmission: true, status: 'SUBMITTED' });
+    submissionId = resubmitted.body.id;
+    // Stand-in for a CC3+/BK3+ project (the demo renovation is CC2/BK2).
+    await ctx.db.submission.update({ where: { id: submissionId }, data: { requiresSecondApproval: true } });
+
+    await analyst.post(`${API}/admin/submissions/${submissionId}/accept-passing`).expect(200);
+    workspace = (await analyst.get(`${API}/admin/submissions/${submissionId}`).expect(200)).body;
+    for (const review of workspace.ruleReviews.filter((entry) => entry.decision !== 'ACCEPTED')) {
+      await analyst
+        .put(`${API}/admin/submissions/${submissionId}/rules/${review.ruleId}`)
+        .send({ decision: 'ACCEPTED' })
+        .expect(200);
+    }
+    const first = await head.post(`${API}/admin/submissions/${submissionId}/approve`).send({}).expect(200);
+    expect(first.body.status).toBe('AWAITING_SECOND_APPROVAL');
+    await head.post(`${API}/admin/submissions/${submissionId}/second-approve`).send({}).expect(403);
+
+    const final = await gwAdmin
+      .post(`${API}/admin/submissions/${submissionId}/second-approve`)
+      .send({ message: 'Countersigned.' })
+      .expect(200);
+    expect(final.body).toMatchObject({ status: 'APPROVED', passportVersion: 1 });
+    expect(final.body.secondApprover.role).toBe('GW_ADMIN');
+  });
+
+  it('issues a sealed verified passport that anyone can verify', async () => {
+    const versions = (await agent.get(`${API}/projects/${tingbjerg}/passport/versions`).expect(200)).body;
+    expect(versions[0]).toMatchObject({ version: 1, status: 'VERIFIED', submissionNumber: 2 });
+    expect(versions[0].seal).toMatchObject({ level: 'ADVANCED', algorithm: 'Ed25519' });
+    expect(versions[0].countersignedBy).toBe('Green Wave Admin (demo)');
+
+    const live = (await agent.get(`${API}/projects/${tingbjerg}/passport`)).body as LivePassport;
+    expect(live.latestVerified?.version).toBe(1);
+    expect(live.changedSinceLatestVerified).toBe(false);
+
+    const greenforceId = live.content.greenforceId;
+    const verification = (await request(http()).get(`${API}/public/verify/${greenforceId}/1`).expect(200))
+      .body as PassportVerification;
+    expect(verification).toMatchObject({ contentIntact: true, sealValid: true, status: 'VERIFIED' });
+    const jwks = (await request(http()).get(`${API}/public/seal/keys`).expect(200)).body;
+    expect(jwks.keys[0].kid).toBe(verification.seal!.keyId);
+    await request(http()).get(`${API}/public/verify/${greenforceId}/2`).expect(404);
+  });
+
+  it('shares the verified passport read-only, logs each access and revokes the link', async () => {
+    await agent
+      .post(`${API}/projects/${tingbjerg}/passport/shares`)
+      .send({ version: 99, label: 'Lender' })
+      .expect(404);
+    const share = (
+      await agent
+        .post(`${API}/projects/${tingbjerg}/passport/shares`)
+        .send({ version: 1, label: 'Nordic Mortgage Bank (demo)', expiresInDays: 7 })
+        .expect(201)
+    ).body as PassportShare;
+    const token = share.url!.split('/share/')[1]!;
+
+    const opened = await request(http())
+      .get(`${API}/public/shares/${token}`)
+      .set('User-Agent', 'LenderBot/1.0')
+      .expect(200);
+    expect(opened.body.verification.sealValid).toBe(true);
+    const [listed] = (await agent.get(`${API}/projects/${tingbjerg}/passport/shares`))
+      .body as PassportShare[];
+    expect(listed).toMatchObject({ accessCount: 1, url: null });
+    const log = (await agent.get(`${API}/projects/${tingbjerg}/passport/shares/${share.id}/accesses`)).body;
+    expect(log[0].userAgent).toBe('LenderBot/1.0');
+
+    await agent.delete(`${API}/projects/${tingbjerg}/passport/shares/${share.id}`).expect(204);
+    await request(http()).get(`${API}/public/shares/${token}`).expect(404);
+  });
+
+  it('logs every review action with the snapshot fingerprint and reports KPIs', async () => {
+    const audit = (await head.get(`${API}/admin/audit?limit=100`).expect(200)).body as {
+      type: string;
+      snapshotFingerprint: string | null;
+    }[];
+    const reviewEvents = audit.filter((event) => event.type.startsWith('review.'));
+    expect(reviewEvents.length).toBeGreaterThan(3);
+    expect(reviewEvents.every((event) => /^[a-f0-9]{64}$/.test(event.snapshotFingerprint ?? ''))).toBe(true);
+    const overview = (await head.get(`${API}/admin/overview`).expect(200)).body;
+    expect(overview).toMatchObject({ approvedThisMonth: 1, overdue: 0 });
+  });
+
+  it('rejects only with a reason and a note, and not after a decision', async () => {
+    await head.post(`${API}/admin/submissions/${submissionId}/reject`).send({ reason: 'OTHER' }).expect(400);
+    await head
+      .post(`${API}/admin/submissions/${submissionId}/reject`)
+      .send({ reason: 'OTHER', note: 'Too late to reject.' })
+      .expect(409);
+  });
+});
+
+describe('governance', () => {
+  it('shows rule provenance and lets only the Head of Compliance sign off', async () => {
+    const rules = (await head.get(`${API}/admin/rules`).expect(200)).body as {
+      ruleId: string;
+      version: string;
+      status: string;
+    }[];
+    expect(rules.find((rule) => rule.ruleId === 'DK-LCA-LIMIT')?.status).toBe('SIGNED_OFF');
+    const deFire = rules.find((rule) => rule.ruleId === 'DE-FIRE')!;
+    expect(deFire.status).toBe('NOT_SIGNED_OFF');
+
+    const body = { version: deFire.version, nextReviewAt: '2099-01-01' };
+    await analyst.post(`${API}/admin/rules/DE-FIRE/sign-off`).send(body).expect(403);
+    await head
+      .post(`${API}/admin/rules/DE-FIRE/sign-off`)
+      .send({ ...body, version: '0.0' })
+      .expect(400);
+    const signed = await head.post(`${API}/admin/rules/DE-FIRE/sign-off`).send(body).expect(200);
+    expect(signed.body).toMatchObject({ status: 'SIGNED_OFF', signedOffBy: 'Head of Compliance (demo)' });
+
+    const compliance = (await agent.get(`${API}/projects/${projectId}/compliance`)).body as ComplianceResult;
+    expect(compliance.rules.find((rule) => rule.ruleId === 'DE-FIRE')?.provenance).toMatchObject({
+      status: 'SIGNED_OFF',
+      nextReviewAt: '2099-01-01',
+    });
+  });
+
+  it('lists organisations, team, suppliers and integrations without inventing ratings', async () => {
+    const orgs = (await head.get(`${API}/admin/organizations`).expect(200)).body;
+    expect(orgs.find((org: { kind: string }) => org.kind === 'CLIENT')).toMatchObject({
+      tier: 'BLOOM',
+      verifiedPassports: 1,
+    });
+    const team = (await head.get(`${API}/admin/team`).expect(200)).body;
+    expect(team.members).toHaveLength(DEMO_STAFF.length);
+    expect(team.permissions).toContain('rules.signOff');
+    const suppliers = (await head.get(`${API}/admin/suppliers`).expect(200)).body;
+    expect(suppliers.every((supplier: { esg: unknown }) => supplier.esg === null)).toBe(true);
+    const integrations = (await head.get(`${API}/admin/integrations`).expect(200)).body;
+    expect(integrations).toMatchObject({
+      eprel: { lookup: true },
+      ecovadis: { configured: false },
+      seal: { level: 'ADVANCED' },
+    });
+    expect((await gwAdmin.post(`${API}/admin/integrations/ecovadis/sync`).expect(200)).body).toEqual({
+      configured: false,
+      updated: 0,
+      failed: [],
+    });
+    await head.post(`${API}/admin/integrations/ecovadis/sync`).expect(403);
+  });
+});
+
 describe('authorization & validation', () => {
-  it("hides other users' projects", async () => {
+  it("hides other organisations' projects", async () => {
+    const elsewhere = await ctx.db.organization.create({
+      data: { name: 'Elsewhere', kind: 'CLIENT', tier: 'SEED' },
+    });
     await ctx.db.user.create({
       data: {
         email: 'other@greenforce.test',
         name: 'Other Contractor',
-        organization: 'Elsewhere',
+        role: 'CLIENT_ADMIN',
+        organizationId: elsewhere.id,
         passwordHash: await bcrypt.hash('other-password', 4),
       },
     });
@@ -346,7 +689,8 @@ describe('authorization & validation', () => {
     await agent.get(`${API}/projects/not-a-uuid`).expect(400);
   });
 
-  it('hides demo reset outside demo mode', async () => {
-    await agent.post(`${API}/demo/reset`).expect(404);
+  it('limits demo reset to Green Wave admins, and hides it outside demo mode', async () => {
+    await agent.post(`${API}/demo/reset`).expect(403);
+    await gwAdmin.post(`${API}/demo/reset`).expect(404);
   });
 });

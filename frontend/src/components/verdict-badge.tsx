@@ -15,6 +15,7 @@ import {
   HelpCircle,
   PackageCheck,
   ShieldCheck,
+  ShieldX,
   XCircle,
 } from 'lucide-react';
 import { Badge, type BadgeTone } from './ui/badge';
@@ -56,6 +57,7 @@ const EVIDENCE_TONES: Record<EvidenceStatus, { tone: BadgeTone; Icon: typeof Che
   MISSING: { tone: 'warning', Icon: CircleDashed },
   PROVIDED: { tone: 'progress', Icon: CheckCircle2 },
   VERIFIED: { tone: 'success', Icon: BadgeCheck },
+  REJECTED: { tone: 'danger', Icon: ShieldX },
 };
 
 export function EvidenceStatusBadge({ status }: { status: EvidenceStatus }) {

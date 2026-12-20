@@ -3,6 +3,9 @@ import { PrismaClient } from '../generated/prisma/client.js';
 
 export type Database = PrismaClient;
 
+/** The client or an interactive transaction — for helpers that must run inside a caller's transaction. */
+export type DbClient = Omit<PrismaClient, '$connect' | '$disconnect' | '$on' | '$transaction' | '$extends'>;
+
 /** Injection token for the Prisma client (overridden in tests with a schema-isolated client). */
 export const PRISMA = Symbol('PRISMA');
 

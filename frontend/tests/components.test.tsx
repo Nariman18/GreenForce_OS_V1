@@ -68,19 +68,32 @@ describe('FixList', () => {
 });
 
 describe('ReadinessPanel', () => {
-  it('shows the three readiness components', () => {
-    render(
-      <ReadinessPanel
-        readiness={{
-          rulesDecided: { done: 10, total: 10, pct: 100 },
-          proofIn: { done: 2, total: 12, pct: 17 },
-          checksPassing: { done: 3, total: 4, pct: 75 },
-          overall: 64,
-        }}
-      />,
+  const readiness = {
+    rulesDecided: { done: 10, total: 10, pct: 100 },
+    proofProvided: { done: 6, total: 12, pct: 50 },
+    proofVerified: { done: 2, total: 12, pct: 17 },
+    checksPassing: { done: 3, total: 4, pct: 75 },
+    overall: 60,
+    capped: false,
+  };
+
+  it('shows provided and verified proof separately', () => {
+    render(<ReadinessPanel readiness={readiness} />);
+    expect(screen.getByRole('img', { name: 'Compliance readiness: 60%' })).toBeInTheDocument();
+    expect(screen.getByRole('progressbar', { name: 'Proof provided' })).toHaveAttribute(
+      'aria-valuenow',
+      '50',
     );
-    expect(screen.getByRole('img', { name: 'Compliance readiness: 64%' })).toBeInTheDocument();
-    expect(screen.getByRole('progressbar', { name: 'Proof in' })).toHaveAttribute('aria-valuenow', '17');
+    expect(screen.getByRole('progressbar', { name: 'Proof verified by Green Wave' })).toHaveAttribute(
+      'aria-valuenow',
+      '17',
+    );
+    expect(screen.queryByText(/capped/)).not.toBeInTheDocument();
+  });
+
+  it('explains the 60% cap while a rule fails', () => {
+    render(<ReadinessPanel readiness={{ ...readiness, capped: true }} />);
+    expect(screen.getByText(/capped at 60% while any rule fails/)).toBeInTheDocument();
   });
 });
 

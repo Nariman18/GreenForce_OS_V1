@@ -34,6 +34,18 @@ const PROGRAMS: Record<string, ProgramMeta> = {
       { ruleId: 'DK-STRUCT', why: 'Structural documentation underpins the technical condition survey.' },
     ],
   },
+  'DK-FUND-EIFO': {
+    programId: 'dk-eifo-green-investment',
+    name: 'EIFO — green investment loan',
+    administrator: 'EIFO — Export and Investment Fund of Denmark',
+    description:
+      'Loans and guarantees for commercial projects with a documentable green effect, co-financed with banks or investors (formerly Danmarks Grønne Investeringsfond).',
+    relatedRules: [
+      { ruleId: 'DK-LCA-DOC', why: 'The LCA documents the climate effect EIFO assesses.' },
+      { ruleId: 'DK-LCA-LIMIT', why: 'Meeting the climate limit strengthens the green-effect case.' },
+      { ruleId: 'DK-ENERGY-FRAME', why: 'The energy-frame calculation documents the energy effect.' },
+    ],
+  },
 };
 
 function statusFor(rule: RuleEvaluation): FundingStatus {
@@ -47,11 +59,16 @@ export class FundingService {
   constructor(private readonly compliance: ComplianceService) {}
 
   async evaluate(user: User, projectId: string): Promise<FundingResponse> {
-    const { result } = await this.compliance.evaluateOwned(projectId, user.id);
+    const { result } = await this.compliance.evaluateFor(projectId, user);
     const byId = new Map(result.rules.map((rule) => [rule.ruleId, rule]));
 
-    const programs: FundingProgramEvaluation[] = result.rules
-      .filter((rule) => rule.category === 'funding' && PROGRAMS[rule.ruleId])
+    const modelled = result.rules.filter((rule) => rule.category === 'funding' && PROGRAMS[rule.ruleId]);
+    const notApplicable = modelled
+      .filter((rule) => rule.applicability === 'SET_ASIDE')
+      .map((rule) => ({ name: PROGRAMS[rule.ruleId]!.name, reason: rule.reason }));
+
+    const programs: FundingProgramEvaluation[] = modelled
+      .filter((rule) => rule.applicability !== 'SET_ASIDE')
       .map((rule) => {
         const meta = PROGRAMS[rule.ruleId]!;
         return {
@@ -69,14 +86,15 @@ export class FundingService {
             if (!related || related.applicability !== 'APPLIES' || !related.verdict) return [];
             return [{ label: `${related.title} — ${VERDICT_LABELS[related.verdict]}`, detail: why }];
           }),
-          nextAction: rule.applicability === 'SET_ASIDE' ? rule.reason : rule.nextAction,
+          nextAction: rule.nextAction,
         };
       });
 
     return {
       programs,
+      notApplicable,
       note:
-        programs.length > 0
+        modelled.length > 0
           ? 'Eligibility is indicative. Funding decisions are made by the program administrator.'
           : 'No funding programs are modelled for this jurisdiction yet.',
     };

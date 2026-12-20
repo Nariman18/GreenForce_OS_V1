@@ -13,6 +13,7 @@ import { ArrowRight } from 'lucide-react';
 import { DeclarationForm } from '@/components/declaration-form';
 import { ButtonLink } from '@/components/ui/button';
 import { Card, CardBody, CardHeader } from '@/components/ui/card';
+import { useProjectEditable } from '@/lib/access';
 import { useCompliance, useProject, useSaveMeasurements, useSaveSetup } from '@/lib/queries';
 import { useProjectId } from '../project-context';
 import { DK_MEASUREMENT_FIELDS, DK_SETUP_FIELDS, DE_MEASUREMENT_FIELDS, DE_SETUP_FIELDS } from './fields';
@@ -23,6 +24,7 @@ export default function SetupPage() {
   const compliance = useCompliance(id);
   const saveSetup = useSaveSetup(id);
   const saveMeasurements = useSaveMeasurements(id);
+  const { reason: readOnlyReason } = useProjectEditable(project.data);
   if (!project.data) return null;
 
   const { jurisdiction, setup, measurements } = project.data;
@@ -44,6 +46,7 @@ export default function SetupPage() {
               defaultValues={setup}
               submitLabel="Save setup"
               successMessage="Saved — requirements re-evaluated."
+              readOnlyReason={readOnlyReason}
               onSubmit={(values) => saveSetup.mutateAsync({ ...values, jurisdiction } as ProjectSetup)}
             />
           </CardBody>
@@ -60,6 +63,7 @@ export default function SetupPage() {
               defaultValues={measurements}
               submitLabel="Save measurements"
               successMessage="Saved — computed checks updated."
+              readOnlyReason={readOnlyReason}
               onSubmit={(values) =>
                 saveMeasurements.mutateAsync({ ...values, jurisdiction } as ProjectMeasurements)
               }

@@ -9,7 +9,8 @@ const STEPS = [
   'Enter the project address',
   'See which rules apply and why',
   'Track the proof for each requirement',
-  'Issue a fingerprinted compliance passport',
+  'Submit for Green Wave review',
+  'Receive a verified, sealed compliance passport',
 ];
 
 export default function LoginPage() {
@@ -40,7 +41,9 @@ export default function LoginPage() {
         <div className="w-full max-w-sm">
           <Logo className="mb-10 lg:hidden" />
           <h2 className="text-2xl font-semibold tracking-tight">Sign in</h2>
-          <p className="mt-1 text-sm text-muted">Use the demo contractor account provided with this MVP.</p>
+          <p className="mt-1 text-sm text-muted">
+            Use the demo contractor account, or a Green Wave reviewer account, provided with this MVP.
+          </p>
           <Suspense>
             <LoginForm />
           </Suspense>

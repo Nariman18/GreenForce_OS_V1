@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import { IdSchema, IsoDateSchema, IsoDateTimeSchema, JurisdictionSchema } from './common.js';
 import { PropertyRecordSchema } from './property.js';
+import { ReadinessSchema } from './readiness.js';
+import { ProjectReviewSchema } from './review.js';
 
 /* ------------------------------------------------------------------ *
  * Setup options. Every option list has a label map so the web app,
@@ -29,6 +31,8 @@ export const DK_FUNDING_ROUTES = ['private', 'social_housing', 'public'] as cons
 export const DK_CONSTRUCTION_CLASSES = ['CC1', 'CC2', 'CC3', 'CC4'] as const;
 export const DK_FIRE_CLASSES = ['BK1', 'BK2', 'BK3', 'BK4'] as const;
 export const DK_EXEMPT_USES = ['none', 'small_building', 'temporary', 'agricultural'] as const;
+/** Danish energy label classes (energimærke), best first. */
+export const DK_ENERGY_LABEL_CLASSES = ['A2020', 'A2015', 'A2010', 'B', 'C', 'D', 'E', 'F', 'G'] as const;
 
 export const DE_PROJECT_NATURES = ['new_build', 'major_renovation', 'extension', 'change_of_use'] as const;
 export const DE_BUILDING_TYPES = ['residential', 'office', 'education', 'industrial', 'other'] as const;
@@ -66,6 +70,17 @@ export const SETUP_OPTION_LABELS = {
   },
   dkConstructionClass: { CC1: 'CC1', CC2: 'CC2', CC3: 'CC3', CC4: 'CC4' },
   dkFireClass: { BK1: 'BK1', BK2: 'BK2', BK3: 'BK3', BK4: 'BK4' },
+  dkEnergyLabelClass: {
+    A2020: 'A2020',
+    A2015: 'A2015',
+    A2010: 'A2010',
+    B: 'B',
+    C: 'C',
+    D: 'D',
+    E: 'E',
+    F: 'F',
+    G: 'G',
+  } satisfies Record<(typeof DK_ENERGY_LABEL_CLASSES)[number], string>,
   dkExemptUse: {
     none: 'None',
     small_building: 'Small building ≤ 50 m²',
@@ -137,6 +152,13 @@ export const DkMeasurementsSchema = z.object({
   lcaConstructionProcess: z.number().min(0).max(50).optional(),
   /** Calculated energy demand for the energy frame, kWh/m²/year. */
   energyDemandKwh: z.number().min(0).max(1000).optional(),
+  /** Energy label (energimærke) class and certificate number, when the building has one. */
+  energyLabelClass: z.enum(DK_ENERGY_LABEL_CLASSES).optional(),
+  energyLabelNumber: z
+    .string()
+    .trim()
+    .regex(/^\d{6,12}$/, 'An energy label number is 6–12 digits')
+    .optional(),
 });
 export type DkMeasurements = z.infer<typeof DkMeasurementsSchema>;
 
@@ -170,21 +192,6 @@ export const CreateProjectRequestSchema = z.object({
 });
 export type CreateProjectRequest = z.infer<typeof CreateProjectRequestSchema>;
 
-export const ReadinessPartSchema = z.object({
-  done: z.number().int().nonnegative(),
-  total: z.number().int().nonnegative(),
-  /** 0–100. When total is 0 the component is treated as complete (100). */
-  pct: z.number().min(0).max(100),
-});
-
-export const ReadinessSchema = z.object({
-  rulesDecided: ReadinessPartSchema,
-  proofIn: ReadinessPartSchema,
-  checksPassing: ReadinessPartSchema,
-  overall: z.number().min(0).max(100),
-});
-export type Readiness = z.infer<typeof ReadinessSchema>;
-
 export const ProjectSummarySchema = z.object({
   id: IdSchema,
   name: z.string(),
@@ -193,6 +200,7 @@ export const ProjectSummarySchema = z.object({
   address: z.string(),
   readiness: ReadinessSchema,
   openIssues: z.number().int().nonnegative(),
+  review: ProjectReviewSchema,
   createdAt: IsoDateTimeSchema,
   updatedAt: IsoDateTimeSchema,
 });
@@ -205,6 +213,8 @@ export const ProjectDetailSchema = z.object({
   property: PropertyRecordSchema,
   setup: ProjectSetupSchema,
   measurements: ProjectMeasurementsSchema,
+  organization: z.object({ id: IdSchema, name: z.string() }),
+  review: ProjectReviewSchema,
   createdAt: IsoDateTimeSchema,
   updatedAt: IsoDateTimeSchema,
 });

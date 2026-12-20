@@ -6,7 +6,6 @@ import {
   HttpCode,
   HttpStatus,
   Param,
-  Patch,
   Post,
   Res,
   StreamableFile,
@@ -25,8 +24,6 @@ import {
   type UploadEvidenceFields,
   UploadEvidenceFieldsSchema,
   type User,
-  type VerifyEvidenceRequest,
-  VerifyEvidenceRequestSchema,
 } from '@greenforce/shared';
 import type { Response } from 'express';
 import { CurrentUser } from '../auth/auth.decorators.js';
@@ -73,18 +70,6 @@ export class EvidenceController {
     @Body({ schema: LinkMaterialEvidenceRequestSchema }) body: LinkMaterialEvidenceRequest,
   ): Promise<EvidenceItem> {
     return this.evidence.linkMaterial(user, projectId, body);
-  }
-
-  @Patch(':evidenceId/verify')
-  @ApiOperation({ summary: 'Mark evidence as verified (or withdraw verification)' })
-  @ApiResponse({ status: 200, standardSchema: EvidenceItemSchema })
-  verify(
-    @CurrentUser() user: User,
-    @Param('id', { schema: IdSchema }) projectId: string,
-    @Param('evidenceId', { schema: IdSchema }) evidenceId: string,
-    @Body({ schema: VerifyEvidenceRequestSchema }) body: VerifyEvidenceRequest,
-  ): Promise<EvidenceItem> {
-    return this.evidence.setVerified(user, projectId, evidenceId, body.verified);
   }
 
   @Delete(':evidenceId')

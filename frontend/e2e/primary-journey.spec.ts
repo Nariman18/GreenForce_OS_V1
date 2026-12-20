@@ -1,7 +1,5 @@
 import { expect, test } from '@playwright/test';
-
-const email = process.env.E2E_EMAIL ?? 'demo@greenforce.dev';
-const password = process.env.E2E_PASSWORD;
+import { password, resetDemo, signIn, CLIENT_EMAIL as email } from './helpers';
 
 const pdf = Buffer.from(
   '%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[]/Count 0>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n',
@@ -13,18 +11,8 @@ test('German documentation: address → requirements → evidence → materials 
   page,
   request,
 }) => {
-  // Start from the seeded state so the journey is repeatable.
-  await request.post('/api/v1/auth/login', { data: { email, password } });
-  const reset = await request.post('/api/v1/demo/reset');
-  expect([204, 404]).toContain(reset.status());
-  // The request fixture shares the browser context's cookies; sign out so the UI sign-in is exercised.
-  await page.context().clearCookies();
-
-  await page.goto('/');
-  await expect(page).toHaveURL(/\/login/);
-  await page.getByLabel('Email').fill(email);
-  await page.getByLabel('Password').fill(password!);
-  await page.getByRole('button', { name: 'Sign in' }).click();
+  await resetDemo(page, request);
+  await signIn(page, email);
   await expect(page.getByRole('heading', { name: 'Projects' })).toBeVisible();
 
   // 1–2. Address search and property intelligence.
@@ -84,11 +72,10 @@ test('German documentation: address → requirements → evidence → materials 
   await page.locator('#DE-FIRE').getByRole('button', { name: 'Link' }).click();
   await expect(page.getByText('Mineral wool board CI — product data.json')).toBeVisible();
 
-  // 7. Passport.
-  await page.getByRole('link', { name: 'Passport' }).click();
-  await expect(page.getByRole('heading', { name: 'Compliance Passport' })).toBeVisible();
-  await page.getByLabel('Version note').fill('Submitted to local Bauaufsicht');
-  await page.getByRole('button', { name: 'Issue version' }).click();
-  await expect(page.getByRole('button', { name: /Version 1/ })).toBeVisible();
-  await expect(page.getByText('The latest issued version matches the live record.')).toBeVisible();
+  // 7. Passport — always a draft for the client; no self-issued versions (P0-02).
+  await page.getByRole('link', { name: 'Passport (draft)' }).click();
+  await expect(page.getByRole('heading', { name: 'Compliance Passport — draft' })).toBeVisible();
+  await expect(page.getByText('Draft — not verified').first()).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Issue version' })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Submit for Green Wave review' })).toBeVisible();
 });

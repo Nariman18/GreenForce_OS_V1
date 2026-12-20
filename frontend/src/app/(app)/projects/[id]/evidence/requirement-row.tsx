@@ -8,7 +8,8 @@ import {
   type Material,
   type RequirementEvidence,
 } from '@greenforce/shared';
-import { BadgeCheck, Download, Link2, Package, Trash2, Upload } from 'lucide-react';
+import { Download, Link2, Trash2, Upload } from 'lucide-react';
+import { EvidenceFileLine } from '@/components/evidence-file';
 import { useId, useRef, useState } from 'react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -16,13 +17,8 @@ import { Alert } from '@/components/ui/feedback';
 import { Input, Select } from '@/components/ui/field';
 import { EvidenceStatusBadge } from '@/components/verdict-badge';
 import { apiUrl } from '@/lib/api-client';
-import { formatBytes, formatDateTime, shortHash } from '@/lib/format';
-import {
-  useLinkMaterialEvidence,
-  useRemoveEvidence,
-  useUploadEvidence,
-  useVerifyEvidence,
-} from '@/lib/queries';
+import { formatBytes } from '@/lib/format';
+import { useLinkMaterialEvidence, useRemoveEvidence, useUploadEvidence } from '@/lib/queries';
 
 /** Mirrors the API's checks so users get immediate feedback; the API remains the authority. */
 export function validateEvidenceFile(file: File): string | null {
@@ -34,29 +30,19 @@ export function validateEvidenceFile(file: File): string | null {
   return null;
 }
 
-function EvidenceItemRow({ projectId, item }: { projectId: string; item: EvidenceItem }) {
-  const verify = useVerifyEvidence(projectId);
+function EvidenceItemRow({
+  projectId,
+  item,
+  editable,
+}: {
+  projectId: string;
+  item: EvidenceItem;
+  editable: boolean;
+}) {
   const remove = useRemoveEvidence(projectId);
   return (
     <li className="flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg bg-stone-50 px-3 py-2.5 text-sm">
-      <div className="min-w-0 flex-1">
-        <p className="flex flex-wrap items-center gap-2 font-medium">
-          {item.source === 'catalog' ? <Package className="size-4 text-pine-600" aria-hidden /> : null}
-          <span className="break-all">{item.fileName}</span>
-          {item.verified && (
-            <Badge tone="success" icon={<BadgeCheck className="size-3.5" aria-hidden />}>
-              Verified
-            </Badge>
-          )}
-        </p>
-        <p className="mt-0.5 text-xs text-muted">
-          {formatBytes(item.sizeBytes)} · {item.uploadedBy} · {formatDateTime(item.createdAt)} ·{' '}
-          <span className="font-mono" title={item.sha256}>
-            sha256 {shortHash(item.sha256)}
-          </span>
-        </p>
-        {item.note && <p className="mt-0.5 text-xs text-muted">“{item.note}”</p>}
-      </div>
+      <EvidenceFileLine projectId={projectId} item={item} />
       <div className="flex items-center gap-1">
         <a
           href={apiUrl(apiPaths.evidenceFile(projectId, item.id))}
@@ -65,23 +51,17 @@ function EvidenceItemRow({ projectId, item }: { projectId: string; item: Evidenc
         >
           <Download className="size-4" />
         </a>
-        <Button
-          size="sm"
-          variant="ghost"
-          loading={verify.isPending}
-          onClick={() => verify.mutate({ evidenceId: item.id, verified: !item.verified })}
-        >
-          {item.verified ? 'Unverify' : 'Mark verified'}
-        </Button>
-        <Button
-          size="sm"
-          variant="ghost"
-          loading={remove.isPending}
-          onClick={() => remove.mutate(item.id)}
-          aria-label={`Remove ${item.fileName}`}
-        >
-          <Trash2 className="size-4" />
-        </Button>
+        {editable && (
+          <Button
+            size="sm"
+            variant="ghost"
+            loading={remove.isPending}
+            onClick={() => remove.mutate(item.id)}
+            aria-label={`Remove ${item.fileName}`}
+          >
+            <Trash2 className="size-4" />
+          </Button>
+        )}
       </div>
     </li>
   );
@@ -92,11 +72,13 @@ export function RequirementRow({
   ruleId,
   entry,
   selectedMaterials,
+  editable,
 }: {
   projectId: string;
   ruleId: string;
   entry: RequirementEvidence;
   selectedMaterials: Material[];
+  editable: boolean;
 }) {
   const { requirement } = entry;
   const inputId = useId();
@@ -149,45 +131,47 @@ export function RequirementRow({
       {entry.items.length > 0 && (
         <ul className="space-y-2">
           {entry.items.map((item) => (
-            <EvidenceItemRow key={item.id} projectId={projectId} item={item} />
+            <EvidenceItemRow key={item.id} projectId={projectId} item={item} editable={editable} />
           ))}
         </ul>
       )}
 
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-        <label htmlFor={inputId} className="sr-only">
-          File for {requirement.title}
-        </label>
-        <input
-          id={inputId}
-          ref={fileInput}
-          type="file"
-          accept={EVIDENCE_UPLOAD.acceptAttribute}
-          onChange={(event) => chooseFile(event.target.files?.[0] ?? null)}
-          className="block w-full min-w-0 text-sm text-muted file:mr-3 file:rounded-lg file:border-0 file:bg-pine-50 file:px-3 file:py-2 file:text-sm file:font-medium file:text-pine-800 hover:file:bg-pine-100 sm:max-w-64"
-        />
-        <Input
-          aria-label={`Note for ${requirement.title}`}
-          placeholder="Note (optional)"
-          value={note}
-          maxLength={500}
-          onChange={(event) => setNote(event.target.value)}
-          className="h-9 sm:flex-1"
-        />
-        <Button
-          size="sm"
-          onClick={submit}
-          disabled={!file || Boolean(fileError)}
-          loading={upload.isPending}
-          icon={<Upload className="size-4" aria-hidden />}
-        >
-          Upload
-        </Button>
-      </div>
+      {editable && (
+        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+          <label htmlFor={inputId} className="sr-only">
+            File for {requirement.title}
+          </label>
+          <input
+            id={inputId}
+            ref={fileInput}
+            type="file"
+            accept={EVIDENCE_UPLOAD.acceptAttribute}
+            onChange={(event) => chooseFile(event.target.files?.[0] ?? null)}
+            className="block w-full min-w-0 text-sm text-muted file:mr-3 file:rounded-lg file:border-0 file:bg-pine-50 file:px-3 file:py-2 file:text-sm file:font-medium file:text-pine-800 hover:file:bg-pine-100 sm:max-w-64"
+          />
+          <Input
+            aria-label={`Note for ${requirement.title}`}
+            placeholder="Note (optional)"
+            value={note}
+            maxLength={500}
+            onChange={(event) => setNote(event.target.value)}
+            className="h-9 sm:flex-1"
+          />
+          <Button
+            size="sm"
+            onClick={submit}
+            disabled={!file || Boolean(fileError)}
+            loading={upload.isPending}
+            icon={<Upload className="size-4" aria-hidden />}
+          >
+            Upload
+          </Button>
+        </div>
+      )}
       {fileError && <Alert tone="danger">{fileError}</Alert>}
       {upload.isError && <Alert tone="danger">{upload.error.message}</Alert>}
 
-      {linkable.length > 0 && (
+      {editable && linkable.length > 0 && (
         <div className="flex flex-col gap-2 rounded-lg border border-dashed border-pine-200 bg-pine-50/40 p-3 sm:flex-row sm:items-center">
           <span className="text-sm text-pine-900">Use a selected material:</span>
           <Select

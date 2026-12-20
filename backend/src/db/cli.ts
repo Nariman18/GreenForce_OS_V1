@@ -1,24 +1,30 @@
-import { loadConfig } from '../config/env.js';
-import { createPrismaClient } from './prisma.js';
+import { NestFactory } from '@nestjs/core';
+import { AppModule } from '../app.module.js';
+import { APP_CONFIG, type AppConfig } from '../config/env.js';
+import { type Database, PRISMA } from './prisma.js';
 import { seedDemo } from './seed/seed.js';
 
 const COMMANDS = ['seed', 'reset'] as const;
 type Command = (typeof COMMANDS)[number];
 
 async function main(command: Command): Promise<void> {
-  const config = loadConfig();
-  const prisma = createPrismaClient(config.DATABASE_URL);
+  // The seed runs through the real services, so it boots the application context (no HTTP server).
+  const app = await NestFactory.createApplicationContext(AppModule, { logger: ['error', 'warn'] });
   try {
-    const result = await seedDemo(prisma, config, { reset: command === 'reset' });
+    const result = await seedDemo(app.get<Database>(PRISMA), app.get<AppConfig>(APP_CONFIG), app, {
+      reset: command === 'reset',
+    });
     if (result) {
       console.warn(
         `✓ demo data seeded: ${result.projects} projects, ${result.materials} materials for ${result.user.email}`,
       );
     } else {
-      console.warn('• demo data already present — skipped (use "reset" to recreate)');
+      console.warn(
+        '• demo data already present — kept; missing Green Wave staff accounts and rule sign-offs added (use "reset" to recreate)',
+      );
     }
   } finally {
-    await prisma.$disconnect();
+    await app.close();
   }
 }
 

@@ -1,11 +1,5 @@
-import { createHash, randomUUID } from 'node:crypto';
-import {
-  BadRequestException,
-  Inject,
-  Injectable,
-  NotFoundException,
-  UnsupportedMediaTypeException,
-} from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
+import { BadRequestException, Inject, Injectable, UnsupportedMediaTypeException } from '@nestjs/common';
 import type {
   EvidenceItem,
   EvidenceRequirement,
@@ -13,7 +7,7 @@ import type {
   UploadEvidenceFields,
   User,
 } from '@greenforce/shared';
-import type { Evidence } from '../../generated/prisma/client.js';
+import { sha256Hex } from '../../common/hash.js';
 import { type Database, PRISMA } from '../../db/prisma.js';
 import { AuditService } from '../audit/audit.service.js';
 import { ComplianceService } from '../compliance/compliance.service.js';
@@ -35,7 +29,10 @@ export interface EvidenceDownload {
   data: Buffer;
 }
 
-const sha256 = (data: Buffer | string) => createHash('sha256').update(data).digest('hex');
+const EVIDENCE_INCLUDE = {
+  uploadedBy: { select: { name: true } },
+  reviewedBy: { select: { name: true } },
+} as const;
 
 /** Keeps a readable, header-safe file name. */
 const sanitiseFileName = (name: string) =>
@@ -44,6 +41,10 @@ const sanitiseFileName = (name: string) =>
     .replace(/[^\p{L}\p{N}._ -]/gu, '_')
     .slice(0, 120) || 'evidence';
 
+/**
+ * Client-side evidence: upload, link a catalog material, remove and download. Verification is NOT here — only Green
+ * Wave reviewers can verify or reject evidence (see SubmissionsService).
+ */
 @Injectable()
 export class EvidenceService {
   constructor(
@@ -56,7 +57,7 @@ export class EvidenceService {
 
   /** Finds a requirement on a rule that currently applies; evidence for anything else is rejected. */
   private async requirementFor(projectId: string, user: User, ruleId: string, requirementKey: string) {
-    const evaluation = await this.compliance.evaluateOwned(projectId, user.id);
+    const evaluation = await this.compliance.evaluateFor(projectId, user, 'write');
     const rule = evaluation.result.rules.find((entry) => entry.ruleId === ruleId);
     if (!rule || rule.applicability !== 'APPLIES') {
       throw new BadRequestException(`Rule ${ruleId} does not currently apply to this project`);
@@ -88,9 +89,8 @@ export class EvidenceService {
 
     const id = randomUUID();
     const storagePath = await this.storage.save(projectId, id, file.buffer);
-    let row: Evidence;
     try {
-      row = await this.db.evidence.create({
+      const row = await this.db.evidence.create({
         data: {
           id,
           projectId,
@@ -101,27 +101,27 @@ export class EvidenceService {
           fileName: sanitiseFileName(file.originalname),
           mimeType: file.mimetype,
           sizeBytes: file.size,
-          sha256: sha256(file.buffer),
+          sha256: sha256Hex(file.buffer),
           storagePath,
           note: fields.note || null,
           uploadedById: user.id,
         },
+        include: EVIDENCE_INCLUDE,
       });
+      await this.audit.record(
+        projectId,
+        user.id,
+        'evidence.uploaded',
+        `${requirement.title} uploaded for ${rule.code}`,
+        {
+          data: { evidenceId: id, sha256: row.sha256 },
+        },
+      );
+      return toEvidenceItem(row);
     } catch (error) {
       await this.storage.remove(storagePath);
       throw error;
     }
-    await this.audit.record(
-      projectId,
-      user.id,
-      'evidence.uploaded',
-      `${requirement.title} uploaded for ${rule.code}`,
-      {
-        evidenceId: id,
-        sha256: row.sha256,
-      },
-    );
-    return toEvidenceItem(row, user.name);
   }
 
   /** Uses a selected catalog material's EPD / product data as evidence; fingerprints the record it relied on. */
@@ -136,7 +136,7 @@ export class EvidenceService {
       request.ruleId,
       request.requirementKey,
     );
-    const material = evaluation.selected.find((candidate) => candidate.id === request.materialId);
+    const material = evaluation.selected.find((entry) => entry.material.id === request.materialId)?.material;
     if (!material) throw new BadRequestException('Select the material for this project before linking it');
     assertMaterialSatisfies(requirement, material.category, material.epd?.valid ?? false);
 
@@ -164,11 +164,12 @@ export class EvidenceService {
         fileName: `${material.name} — ${label}.json`,
         mimeType: 'application/json',
         sizeBytes: Buffer.byteLength(record),
-        sha256: sha256(record),
+        sha256: sha256Hex(record),
         materialId: material.id,
         note: `Linked from the GreenForce material catalog (${material.supplier.name}).`,
         uploadedById: user.id,
       },
+      include: EVIDENCE_INCLUDE,
     });
     await this.audit.record(
       projectId,
@@ -176,50 +177,25 @@ export class EvidenceService {
       'evidence.linked',
       `${material.name} linked as ${requirement.title}`,
       {
-        evidenceId: row.id,
-        materialId: material.id,
+        data: { evidenceId: row.id, materialId: material.id },
       },
     );
-    return toEvidenceItem(row, user.name);
-  }
-
-  async setVerified(
-    user: User,
-    projectId: string,
-    evidenceId: string,
-    verified: boolean,
-  ): Promise<EvidenceItem> {
-    await this.repository.findOwned(projectId, user.id);
-    await this.findItem(projectId, evidenceId);
-    const row = await this.db.evidence.update({
-      where: { id: evidenceId },
-      data: { verified, verifiedAt: verified ? new Date() : null },
-      include: { uploadedBy: { select: { name: true } } },
-    });
-    await this.audit.record(
-      projectId,
-      user.id,
-      verified ? 'evidence.verified' : 'evidence.unverified',
-      `${row.fileName} ${verified ? 'marked verified' : 'verification withdrawn'}`,
-      { evidenceId },
-    );
-    return toEvidenceItem(row, row.uploadedBy.name);
+    return toEvidenceItem(row);
   }
 
   async remove(user: User, projectId: string, evidenceId: string): Promise<void> {
-    await this.repository.findOwned(projectId, user.id);
-    await this.findItem(projectId, evidenceId);
+    await this.repository.findAccessible(projectId, user, 'write');
+    await this.repository.findEvidence(projectId, evidenceId);
     const row = await this.db.evidence.delete({ where: { id: evidenceId } });
     if (row.storagePath) await this.storage.remove(row.storagePath);
     await this.audit.record(projectId, user.id, 'evidence.removed', `${row.fileName} removed`, {
-      evidenceId,
-      sha256: row.sha256,
+      data: { evidenceId, sha256: row.sha256 },
     });
   }
 
   async download(user: User, projectId: string, evidenceId: string): Promise<EvidenceDownload> {
-    await this.repository.findOwned(projectId, user.id);
-    const row = await this.findItem(projectId, evidenceId);
+    await this.repository.findAccessible(projectId, user);
+    const row = await this.repository.findEvidence(projectId, evidenceId);
     if (row.storagePath) {
       return {
         fileName: row.fileName,
@@ -229,27 +205,12 @@ export class EvidenceService {
     }
     // Catalog evidence: return the material record it was linked from.
     const selected = await this.repository.selectedMaterials(projectId);
-    const material = selected.find((candidate) => candidate.id === row.materialId);
+    const material = selected.find((entry) => entry.material.id === row.materialId)?.material ?? null;
     return {
       fileName: row.fileName,
       mimeType: 'application/json',
-      data: Buffer.from(
-        JSON.stringify(
-          { evidence: toEvidenceItem(row, row.uploadedBy.name), material: material ?? null },
-          null,
-          2,
-        ),
-      ),
+      data: Buffer.from(JSON.stringify({ evidence: toEvidenceItem(row), material }, null, 2)),
     };
-  }
-  /** Evidence scoped to its project; 404 if it belongs elsewhere. */
-  private async findItem(projectId: string, evidenceId: string) {
-    const row = await this.db.evidence.findFirst({
-      where: { id: evidenceId, projectId },
-      include: { uploadedBy: { select: { name: true } } },
-    });
-    if (!row) throw new NotFoundException('Evidence not found');
-    return row;
   }
 }
 

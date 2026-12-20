@@ -9,18 +9,102 @@ datasource db {
   provider = "postgresql"
 }
 
-model User {
-  id           String   @id @default(uuid()) @db.Uuid
-  email        String   @unique
-  name         String
-  organization String
-  passwordHash String   @map("password_hash")
-  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz
+enum UserRole {
+  CLIENT_MEMBER
+  CLIENT_ADMIN
+  GW_ANALYST
+  GW_HEAD
+  GW_ADMIN
+}
 
-  projects  Project[]
-  evidence  Evidence[]
-  snapshots PassportSnapshot[]
-  events    AuditEvent[]
+enum OrganizationKind {
+  CLIENT
+  GREEN_WAVE
+}
+
+enum ClientTier {
+  SEED
+  SPROUT
+  BLOOM
+}
+
+enum SubmissionStatus {
+  SUBMITTED
+  IN_REVIEW
+  AWAITING_SECOND_APPROVAL
+  CHANGES_REQUESTED
+  APPROVED
+  REJECTED
+  WITHDRAWN
+}
+
+enum RuleReviewDecision {
+  PENDING
+  ACCEPTED
+  QUERIED
+}
+
+enum EvidenceReviewStatus {
+  PROVIDED
+  VERIFIED
+  REJECTED
+}
+
+enum RejectReason {
+  EVIDENCE_PROPERTY_MISMATCH
+  OUT_OF_SCOPE
+  SUSPECTED_ALTERED_DOCUMENT
+  DUPLICATE_SUBMISSION
+  OTHER
+}
+
+enum PassportVersionStatus {
+  VERIFIED
+  LEGACY_UNVERIFIED
+}
+
+enum SealLevel {
+  ADVANCED
+  QUALIFIED
+}
+
+model Organization {
+  id        String           @id @default(uuid()) @db.Uuid
+  name      String           @unique
+  kind      OrganizationKind @default(CLIENT)
+  tier      ClientTier?
+  country   String?
+  createdAt DateTime         @default(now()) @map("created_at") @db.Timestamptz
+
+  users    User[]
+  projects Project[]
+
+  @@map("organizations")
+}
+
+model User {
+  id             String   @id @default(uuid()) @db.Uuid
+  email          String   @unique
+  name           String
+  role           UserRole @default(CLIENT_MEMBER)
+  organizationId String   @map("organization_id") @db.Uuid
+  passwordHash   String   @map("password_hash")
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  organization     Organization           @relation(fields: [organizationId], references: [id])
+  projects         Project[]
+  evidence         Evidence[]             @relation("EvidenceUploader")
+  reviewedEvidence Evidence[]             @relation("EvidenceReviewer")
+  snapshots        PassportSnapshot[]     @relation("PassportApprover")
+  countersigned    PassportSnapshot[]     @relation("PassportCountersigner")
+  events           AuditEvent[]
+  submissions      Submission[]           @relation("SubmissionSubmitter")
+  assignments      Submission[]           @relation("SubmissionAssignee")
+  firstApprovals   Submission[]           @relation("SubmissionFirstApprover")
+  secondApprovals  Submission[]           @relation("SubmissionSecondApprover")
+  ruleReviews      SubmissionRuleReview[]
+  ruleSignOffs     RuleSignOff[]
+  shares           PassportShare[]
 
   @@map("users")
 }
@@ -44,26 +128,31 @@ model Property {
 }
 
 model Project {
-  id           String   @id @default(uuid()) @db.Uuid
-  ownerId      String   @map("owner_id") @db.Uuid
-  propertyId   String   @map("property_id") @db.Uuid
-  name         String
-  jurisdiction String
+  id             String   @id @default(uuid()) @db.Uuid
+  ownerId        String   @map("owner_id") @db.Uuid
+  organizationId String   @map("organization_id") @db.Uuid
+  propertyId     String   @map("property_id") @db.Uuid
+  name           String
+  jurisdiction   String
   /// Contractor declarations, validated by ProjectSetupSchema.
-  setup        Json
+  setup          Json
   /// Design data for computed checks, validated by ProjectMeasurementsSchema.
-  measurements Json
-  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz
-  updatedAt    DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
+  measurements   Json
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt      DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz
 
-  owner     User               @relation(fields: [ownerId], references: [id], onDelete: Cascade)
-  property  Property           @relation(fields: [propertyId], references: [id])
-  materials ProjectMaterial[]
-  evidence  Evidence[]
-  snapshots PassportSnapshot[]
-  events    AuditEvent[]
+  owner        User               @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  organization Organization       @relation(fields: [organizationId], references: [id])
+  property     Property           @relation(fields: [propertyId], references: [id])
+  materials    ProjectMaterial[]
+  products     ProjectProduct[]
+  evidence     Evidence[]
+  snapshots    PassportSnapshot[]
+  submissions  Submission[]
+  events       AuditEvent[]
 
   @@index([ownerId])
+  @@index([organizationId])
   @@map("projects")
 }
 
@@ -76,8 +165,11 @@ model Supplier {
   documentationValidTo   DateTime @map("documentation_valid_to") @db.Date
   additionalInfoRequired Boolean  @default(false) @map("additional_info_required")
   additionalInfoNote     String?  @map("additional_info_note")
+  /// EcoVadis company identifier, linked by Green Wave staff; ratings are fetched live, never entered by hand.
+  ecovadisId             String?  @unique @map("ecovadis_id")
 
   materials Material[]
+  esgRating SupplierEsgRating?
 
   @@map("suppliers")
 }
@@ -99,83 +191,264 @@ model Material {
   attributes         Json
   regions            String[]
 
-  supplier Supplier          @relation(fields: [supplierId], references: [id])
-  projects ProjectMaterial[]
-  evidence Evidence[]
+  supplier     Supplier          @relation(fields: [supplierId], references: [id])
+  projects     ProjectMaterial[] @relation("SelectedMaterial")
+  replacements ProjectMaterial[] @relation("ReplacedMaterial")
+  evidence     Evidence[]
 
   @@map("materials")
 }
 
 model ProjectMaterial {
-  projectId  String   @map("project_id") @db.Uuid
-  materialId String   @map("material_id") @db.Uuid
-  selectedAt DateTime @default(now()) @map("selected_at") @db.Timestamptz
+  projectId          String   @map("project_id") @db.Uuid
+  materialId         String   @map("material_id") @db.Uuid
+  selectedAt         DateTime @default(now()) @map("selected_at") @db.Timestamptz
+  /// Quantity in the material's declared unit, used to recompute embodied carbon after a swap.
+  quantity           Float?
+  spendAmount        Float?   @map("spend_amount")
+  /// The material this selection replaced via "Swap to recommended".
+  replacesMaterialId String?  @map("replaces_material_id") @db.Uuid
 
-  project  Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  material Material @relation(fields: [materialId], references: [id])
+  project  Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  material Material  @relation("SelectedMaterial", fields: [materialId], references: [id])
+  replaces Material? @relation("ReplacedMaterial", fields: [replacesMaterialId], references: [id])
 
   @@id([projectId, materialId])
   @@map("project_materials")
 }
 
 model Evidence {
-  id             String    @id @default(uuid()) @db.Uuid
-  projectId      String    @map("project_id") @db.Uuid
-  ruleId         String    @map("rule_id")
-  requirementKey String    @map("requirement_key")
+  id             String               @id @default(uuid()) @db.Uuid
+  projectId      String               @map("project_id") @db.Uuid
+  ruleId         String               @map("rule_id")
+  requirementKey String               @map("requirement_key")
   kind           String
   source         String
-  fileName       String    @map("file_name")
-  mimeType       String    @map("mime_type")
-  sizeBytes      Int       @map("size_bytes")
+  fileName       String               @map("file_name")
+  mimeType       String               @map("mime_type")
+  sizeBytes      Int                  @map("size_bytes")
   sha256         String
-  storagePath    String?   @map("storage_path")
-  materialId     String?   @map("material_id") @db.Uuid
+  storagePath    String?              @map("storage_path")
+  materialId     String?              @map("material_id") @db.Uuid
   note           String?
-  verified       Boolean   @default(false)
-  verifiedAt     DateTime? @map("verified_at") @db.Timestamptz
-  uploadedById   String    @map("uploaded_by_id") @db.Uuid
-  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  /// Set only by Green Wave reviewers.
+  reviewStatus   EvidenceReviewStatus @default(PROVIDED) @map("review_status")
+  reviewNote     String?              @map("review_note")
+  reviewedById   String?              @map("reviewed_by_id") @db.Uuid
+  reviewedAt     DateTime?            @map("reviewed_at") @db.Timestamptz
+  uploadedById   String               @map("uploaded_by_id") @db.Uuid
+  createdAt      DateTime             @default(now()) @map("created_at") @db.Timestamptz
 
   project    Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
   material   Material? @relation(fields: [materialId], references: [id])
-  uploadedBy User      @relation(fields: [uploadedById], references: [id])
+  uploadedBy User      @relation("EvidenceUploader", fields: [uploadedById], references: [id])
+  reviewedBy User?     @relation("EvidenceReviewer", fields: [reviewedById], references: [id])
 
   @@index([projectId])
   @@map("evidence")
 }
 
+/// A passport version. VERIFIED versions are issued only by a Green Wave approval and are sealed.
 model PassportSnapshot {
-  id                  String   @id @default(uuid()) @db.Uuid
-  projectId           String   @map("project_id") @db.Uuid
+  id                  String                @id @default(uuid()) @db.Uuid
+  projectId           String                @map("project_id") @db.Uuid
   version             Int
+  status              PassportVersionStatus @default(VERIFIED)
   fingerprint         String
-  previousFingerprint String?  @map("previous_fingerprint")
-  readinessOverall    Float    @map("readiness_overall")
+  previousFingerprint String?               @map("previous_fingerprint")
+  readinessOverall    Float                 @map("readiness_overall")
   note                String?
   content             Json
-  issuedById          String   @map("issued_by_id") @db.Uuid
-  issuedAt            DateTime @default(now()) @map("issued_at") @db.Timestamptz
+  /// The approver (VERIFIED) or the client who self-issued it (LEGACY_UNVERIFIED).
+  issuedById          String                @map("issued_by_id") @db.Uuid
+  countersignedById   String?               @map("countersigned_by_id") @db.Uuid
+  submissionId        String?               @unique @map("submission_id") @db.Uuid
+  issuedAt            DateTime              @default(now()) @map("issued_at") @db.Timestamptz
+  sealLevel           SealLevel?            @map("seal_level")
+  sealProvider        String?               @map("seal_provider")
+  sealAlgorithm       String?               @map("seal_algorithm")
+  sealKeyId           String?               @map("seal_key_id")
+  sealSignature       String?               @map("seal_signature")
+  sealedAt            DateTime?             @map("sealed_at") @db.Timestamptz
 
-  project  Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  issuedBy User    @relation(fields: [issuedById], references: [id])
+  project       Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  issuedBy      User            @relation("PassportApprover", fields: [issuedById], references: [id])
+  countersigner User?           @relation("PassportCountersigner", fields: [countersignedById], references: [id])
+  submission    Submission?     @relation(fields: [submissionId], references: [id])
+  shares        PassportShare[]
 
   @@unique([projectId, version])
   @@map("passport_snapshots")
 }
 
 model AuditEvent {
-  id        String   @id @default(uuid()) @db.Uuid
-  projectId String   @map("project_id") @db.Uuid
-  actorId   String   @map("actor_id") @db.Uuid
-  type      String
-  summary   String
-  data      Json?
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+  id                  String   @id @default(uuid()) @db.Uuid
+  /// Null for governance events that are not about one project (rule sign-off, supplier ratings).
+  projectId           String?  @map("project_id") @db.Uuid
+  actorId             String   @map("actor_id") @db.Uuid
+  type                String
+  summary             String
+  data                Json?
+  submissionId        String?  @map("submission_id") @db.Uuid
+  /// Fingerprint of the locked snapshot the action was taken against.
+  snapshotFingerprint String?  @map("snapshot_fingerprint")
+  createdAt           DateTime @default(now()) @map("created_at") @db.Timestamptz
 
-  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  actor   User    @relation(fields: [actorId], references: [id])
+  project Project? @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  actor   User     @relation(fields: [actorId], references: [id])
 
   @@index([projectId, createdAt])
+  @@index([createdAt])
   @@map("audit_events")
+}
+
+/// A request for Green Wave review. While open (SUBMITTED, IN_REVIEW, AWAITING_SECOND_APPROVAL) the project is locked.
+model Submission {
+  id                     String           @id @default(uuid()) @db.Uuid
+  projectId              String           @map("project_id") @db.Uuid
+  number                 Int
+  status                 SubmissionStatus @default(SUBMITTED)
+  resubmission           Boolean          @default(false)
+  /// The locked passport content the reviewer checks, and its SHA-256 fingerprint.
+  snapshotContent        Json             @map("snapshot_content")
+  snapshotFingerprint    String           @map("snapshot_fingerprint")
+  requiresSecondApproval Boolean          @default(false) @map("requires_second_approval")
+  submittedById          String           @map("submitted_by_id") @db.Uuid
+  submittedAt            DateTime         @default(now()) @map("submitted_at") @db.Timestamptz
+  clientMessage          String?          @map("client_message")
+  dueAt                  DateTime         @map("due_at") @db.Timestamptz
+  assigneeId             String?          @map("assignee_id") @db.Uuid
+  firstApproverId        String?          @map("first_approver_id") @db.Uuid
+  firstApprovedAt        DateTime?        @map("first_approved_at") @db.Timestamptz
+  secondApproverId       String?          @map("second_approver_id") @db.Uuid
+  decidedAt              DateTime?        @map("decided_at") @db.Timestamptz
+  decisionMessage        String?          @map("decision_message")
+  rejectReason           RejectReason?    @map("reject_reason")
+  /// Items sent back with "Request changes" (ChangeRequestItem[]).
+  changeRequests         Json?            @map("change_requests")
+
+  project        Project                @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  submittedBy    User                   @relation("SubmissionSubmitter", fields: [submittedById], references: [id])
+  assignee       User?                  @relation("SubmissionAssignee", fields: [assigneeId], references: [id])
+  firstApprover  User?                  @relation("SubmissionFirstApprover", fields: [firstApproverId], references: [id])
+  secondApprover User?                  @relation("SubmissionSecondApprover", fields: [secondApproverId], references: [id])
+  ruleReviews    SubmissionRuleReview[]
+  passport       PassportSnapshot?
+
+  @@unique([projectId, number])
+  @@index([status, dueAt])
+  @@map("submissions")
+}
+
+/// A reviewer's decision on one rule of a submission.
+model SubmissionRuleReview {
+  submissionId String             @map("submission_id") @db.Uuid
+  ruleId       String             @map("rule_id")
+  decision     RuleReviewDecision @default(PENDING)
+  note         String?
+  reviewedById String             @map("reviewed_by_id") @db.Uuid
+  reviewedAt   DateTime           @default(now()) @map("reviewed_at") @db.Timestamptz
+
+  submission Submission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+  reviewedBy User       @relation(fields: [reviewedById], references: [id])
+
+  @@id([submissionId, ruleId])
+  @@map("submission_rule_reviews")
+}
+
+/// Head of Compliance sign-off of a rule version (rules themselves are code; this records who approved which version).
+model RuleSignOff {
+  id            String   @id @default(uuid()) @db.Uuid
+  ruleId        String   @map("rule_id")
+  version       String
+  signedOffById String   @map("signed_off_by_id") @db.Uuid
+  signedOffAt   DateTime @default(now()) @map("signed_off_at") @db.Timestamptz
+  nextReviewAt  DateTime @map("next_review_at") @db.Date
+  note          String?
+
+  signedOffBy User @relation(fields: [signedOffById], references: [id])
+
+  @@unique([ruleId, version])
+  @@map("rule_sign_offs")
+}
+
+/// Cache of live EPREL lookups (public data, refreshed after EPREL_CACHE_HOURS).
+model EprelProduct {
+  registrationNumber  String   @id @map("registration_number")
+  productGroup        String   @map("product_group")
+  supplierOrTrademark String?  @map("supplier_or_trademark")
+  modelIdentifier     String?  @map("model_identifier")
+  energyClass         String?  @map("energy_class")
+  energyClassRange    String?  @map("energy_class_range")
+  status              String?
+  fetchedAt           DateTime @map("fetched_at") @db.Timestamptz
+
+  projectProducts ProjectProduct[]
+
+  @@map("eprel_products")
+}
+
+/// An energy-related product installed in a project, identified by its EPREL registration number.
+model ProjectProduct {
+  id                 String   @id @default(uuid()) @db.Uuid
+  projectId          String   @map("project_id") @db.Uuid
+  registrationNumber String   @map("registration_number")
+  label              String
+  createdAt          DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  project Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  eprel   EprelProduct? @relation(fields: [registrationNumber], references: [registrationNumber])
+
+  @@unique([projectId, registrationNumber])
+  @@map("project_products")
+}
+
+/// Latest EcoVadis rating fetched for a supplier through the licensed API.
+model SupplierEsgRating {
+  supplierId             String    @id @map("supplier_id") @db.Uuid
+  overallScore           Float     @map("overall_score")
+  environment            Float?
+  laborHumanRights       Float?    @map("labor_human_rights")
+  ethics                 Float?
+  sustainableProcurement Float?    @map("sustainable_procurement")
+  medal                  String?
+  validUntil             DateTime? @map("valid_until") @db.Date
+  fetchedAt              DateTime  @map("fetched_at") @db.Timestamptz
+
+  supplier Supplier @relation(fields: [supplierId], references: [id], onDelete: Cascade)
+
+  @@map("supplier_esg_ratings")
+}
+
+/// A read-only link to one verified passport version for a lender, owner or authority.
+model PassportShare {
+  id          String    @id @default(uuid()) @db.Uuid
+  passportId  String    @map("passport_id") @db.Uuid
+  /// SHA-256 of the random token; the token itself is shown once and never stored.
+  tokenHash   String    @unique @map("token_hash")
+  label       String
+  createdById String    @map("created_by_id") @db.Uuid
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  expiresAt   DateTime  @map("expires_at") @db.Timestamptz
+  revokedAt   DateTime? @map("revoked_at") @db.Timestamptz
+
+  passport  PassportSnapshot      @relation(fields: [passportId], references: [id], onDelete: Cascade)
+  createdBy User                  @relation(fields: [createdById], references: [id])
+  accesses  PassportShareAccess[]
+
+  @@map("passport_shares")
+}
+
+model PassportShareAccess {
+  id         String   @id @default(uuid()) @db.Uuid
+  shareId    String   @map("share_id") @db.Uuid
+  accessedAt DateTime @default(now()) @map("accessed_at") @db.Timestamptz
+  /// SHA-256 of the client IP (no raw IPs are stored).
+  ipHash     String?  @map("ip_hash")
+  userAgent  String?  @map("user_agent")
+
+  share PassportShare @relation(fields: [shareId], references: [id], onDelete: Cascade)
+
+  @@index([shareId, accessedAt])
+  @@map("passport_share_accesses")
 }

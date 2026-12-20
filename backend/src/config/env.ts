@@ -25,6 +25,37 @@ export const EnvSchema = z.object({
   DEMO_USER_PASSWORD: z.string().min(8).optional(),
   UPLOAD_DIR: z.string().default('./uploads'),
   SWAGGER_ENABLED: booleanFlag.default(true),
+  /** Public web origin, used in passport share links and verification URLs. */
+  PUBLIC_APP_URL: z.url().default('http://localhost:3000'),
+
+  /** EPREL public API (EU energy-label product database). Single-model lookup needs no key. */
+  EPREL_API_URL: z.url().default('https://eprel.ec.europa.eu/api'),
+  /** Optional EPREL API key (requested from the European Commission) — enables search endpoints. */
+  EPREL_API_KEY: z.string().min(1).optional(),
+  EXTERNAL_TIMEOUT_MS: z.coerce.number().int().min(1000).max(60_000).default(10_000),
+
+  /**
+   * EcoVadis API (licensed). Without credentials no ratings are fetched and suppliers show as "Not rated".
+   * Endpoint paths come with the API licence documentation; the defaults below are placeholders to confirm.
+   */
+  ECOVADIS_API_URL: z.url().optional(),
+  ECOVADIS_USERNAME: z.string().min(1).optional(),
+  ECOVADIS_PASSWORD: z.string().min(1).optional(),
+  ECOVADIS_TOKEN_PATH: z.string().startsWith('/').default('/EVToken'),
+  ECOVADIS_SCORECARD_PATH: z.string().includes('{id}').default('/v2.0/api/scorecards/{id}'),
+
+  /**
+   * Passport seal. SEAL_PRIVATE_KEY is an Ed25519 PKCS#8 PEM (advanced electronic seal under GreenForce's own key).
+   * Without it a development key is derived from JWT_SECRET and a warning is logged.
+   */
+  SEAL_PRIVATE_KEY: z.string().min(1).optional(),
+  SEAL_KEY_ID: z.string().min(1).optional(),
+  /** Qualified seal via a QTSP's Cloud Signature Consortium (CSC) API v2. All four are needed to enable it. */
+  QTSP_CSC_URL: z.url().optional(),
+  QTSP_CLIENT_ID: z.string().min(1).optional(),
+  QTSP_CLIENT_SECRET: z.string().min(1).optional(),
+  QTSP_CREDENTIAL_ID: z.string().min(1).optional(),
+  QTSP_PROVIDER_NAME: z.string().min(1).default('QTSP'),
 });
 
 export type AppConfig = z.infer<typeof EnvSchema> & { DATABASE_URL: string };

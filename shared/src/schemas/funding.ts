@@ -19,7 +19,10 @@ export const FundingProgramEvaluationSchema = z.object({
 export type FundingProgramEvaluation = z.infer<typeof FundingProgramEvaluationSchema>;
 
 export const FundingResponseSchema = z.object({
+  /** Programmes that apply (or can't be decided yet) for this project. */
   programs: z.array(FundingProgramEvaluationSchema),
+  /** Programmes checked but not relevant to this project, with the reason. */
+  notApplicable: z.array(z.object({ name: z.string(), reason: z.string() })),
   note: z.string(),
 });
 export type FundingResponse = z.infer<typeof FundingResponseSchema>;

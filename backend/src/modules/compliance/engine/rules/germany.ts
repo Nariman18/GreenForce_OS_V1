@@ -168,6 +168,7 @@ const rules: RuleDefinition<DeContext>[] = [
 
 export const germanyRuleset: Ruleset<DeContext> = {
   jurisdiction: 'DE',
+  version: 'demo-2024.1',
   basisLabel: 'Application date',
   editions: [
     {

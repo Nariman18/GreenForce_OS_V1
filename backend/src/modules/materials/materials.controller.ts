@@ -1,4 +1,4 @@
-import { Controller, Delete, Get, Param, Post, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Post, Query } from '@nestjs/common';
 import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import {
   IdSchema,
@@ -8,6 +8,10 @@ import {
   MaterialSchema,
   type ProjectMaterialsResponse,
   ProjectMaterialsResponseSchema,
+  type SelectMaterialRequest,
+  SelectMaterialRequestSchema,
+  type SwapMaterialRequest,
+  SwapMaterialRequestSchema,
   type User,
 } from '@greenforce/shared';
 import { z } from 'zod';
@@ -37,14 +41,29 @@ export class MaterialsController {
   }
 
   @Post('projects/:id/materials/:materialId')
-  @ApiOperation({ summary: 'Select a material for the project' })
+  @ApiOperation({
+    summary: 'Select a material (optionally with quantity and spend) or update its quantity/spend',
+  })
   @ApiResponse({ status: 201, standardSchema: ProjectMaterialsResponseSchema })
   select(
     @CurrentUser() user: User,
     @Param('id', { schema: IdSchema }) projectId: string,
     @Param('materialId', { schema: IdSchema }) materialId: string,
+    @Body({ schema: SelectMaterialRequestSchema }) body: SelectMaterialRequest,
   ): Promise<ProjectMaterialsResponse> {
-    return this.materials.select(user, projectId, materialId);
+    return this.materials.select(user, projectId, materialId, body);
+  }
+
+  @Post('projects/:id/materials/:materialId/swap')
+  @ApiOperation({ summary: 'Swap a selected material for a recommended one of the same category' })
+  @ApiResponse({ status: 201, standardSchema: ProjectMaterialsResponseSchema })
+  swap(
+    @CurrentUser() user: User,
+    @Param('id', { schema: IdSchema }) projectId: string,
+    @Param('materialId', { schema: IdSchema }) materialId: string,
+    @Body({ schema: SwapMaterialRequestSchema }) body: SwapMaterialRequest,
+  ): Promise<ProjectMaterialsResponse> {
+    return this.materials.swap(user, projectId, materialId, body.toMaterialId);
   }
 
   @Delete('projects/:id/materials/:materialId')

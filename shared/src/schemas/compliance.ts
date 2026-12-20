@@ -9,8 +9,9 @@ import {
   RULE_CATEGORIES,
   VERDICTS,
 } from '../constants/domain.js';
+import { EVIDENCE_REVIEW_STATUSES } from '../constants/workflow.js';
 import { IdSchema, IsoDateSchema, IsoDateTimeSchema, JurisdictionSchema } from './common.js';
-import { ReadinessSchema } from './project.js';
+import { ReadinessSchema } from './readiness.js';
 
 export const VerdictSchema = z.enum(VERDICTS);
 export const RuleCategorySchema = z.enum(RULE_CATEGORIES);
@@ -29,8 +30,11 @@ export const EvidenceItemSchema = z.object({
   sha256: z.string().regex(/^[a-f0-9]{64}$/),
   note: z.string().nullable(),
   materialId: IdSchema.nullable(),
-  verified: z.boolean(),
-  verifiedAt: IsoDateTimeSchema.nullable(),
+  /** Set by Green Wave reviewers only; clients can never verify their own evidence. */
+  reviewStatus: z.enum(EVIDENCE_REVIEW_STATUSES),
+  reviewNote: z.string().nullable(),
+  reviewedBy: z.string().nullable(),
+  reviewedAt: IsoDateTimeSchema.nullable(),
   uploadedBy: z.string(),
   createdAt: IsoDateTimeSchema,
 });
@@ -71,6 +75,16 @@ export const CriterionSchema = z.object({
 });
 export type Criterion = z.infer<typeof CriterionSchema>;
 
+/** Who signed off the rule version the verdict was computed with, and when it is due for review (P1-10). */
+export const RuleProvenanceSchema = z.object({
+  version: z.string(),
+  status: z.enum(['SIGNED_OFF', 'NOT_SIGNED_OFF']),
+  signedOffBy: z.string().nullable(),
+  signedOffAt: IsoDateTimeSchema.nullable(),
+  nextReviewAt: IsoDateSchema.nullable(),
+});
+export type RuleProvenance = z.infer<typeof RuleProvenanceSchema>;
+
 export const RuleEvaluationSchema = z.object({
   ruleId: z.string(),
   code: z.string(),
@@ -78,6 +92,7 @@ export const RuleEvaluationSchema = z.object({
   category: RuleCategorySchema,
   requirement: z.string(),
   citation: z.string(),
+  provenance: RuleProvenanceSchema,
   applicability: z.enum(APPLICABILITY),
   reason: z.string(),
   missingFacts: z.array(z.string()),
@@ -149,10 +164,5 @@ export const LinkMaterialEvidenceRequestSchema = z.object({
   materialId: IdSchema,
 });
 export type LinkMaterialEvidenceRequest = z.infer<typeof LinkMaterialEvidenceRequestSchema>;
-
-export const VerifyEvidenceRequestSchema = z.object({
-  verified: z.boolean(),
-});
-export type VerifyEvidenceRequest = z.infer<typeof VerifyEvidenceRequestSchema>;
 
 export const EvidenceParamsSchema = z.object({ id: IdSchema, evidenceId: IdSchema });

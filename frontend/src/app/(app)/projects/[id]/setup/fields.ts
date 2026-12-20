@@ -46,6 +46,20 @@ export const DK_MEASUREMENT_FIELDS: FieldDef[] = [
     unit: 'kg CO₂e/m²/yr',
   },
   { name: 'energyDemandKwh', label: 'Energy demand (Be18)', type: 'number', unit: 'kWh/m²/yr' },
+  {
+    name: 'energyLabelClass',
+    label: 'Energy label class',
+    type: 'select',
+    options: L.dkEnergyLabelClass,
+    hint: 'Energimærke of the existing building, if it has one. Shown in the EU core of the passport.',
+  },
+  {
+    name: 'energyLabelNumber',
+    label: 'Energy label number',
+    type: 'text',
+    placeholder: 'e.g. 311845207',
+    hint: 'The energimærke certificate number (6–12 digits).',
+  },
 ];
 
 /** Germany: declarations for a demonstration documentation checklist. */

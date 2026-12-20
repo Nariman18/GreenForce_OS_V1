@@ -88,7 +88,7 @@ export class ProjectsController {
     @CurrentUser() user: User,
     @Param('id', { schema: IdSchema }) id: string,
   ): Promise<ComplianceResult> {
-    return (await this.compliance.evaluateOwned(id, user.id)).result;
+    return (await this.compliance.evaluateFor(id, user)).result;
   }
 
   @Get(':id/history')
@@ -98,7 +98,7 @@ export class ProjectsController {
     @CurrentUser() user: User,
     @Param('id', { schema: IdSchema }) id: string,
   ): Promise<AuditEvent[]> {
-    await this.repository.findOwned(id, user.id);
+    await this.repository.findAccessible(id, user);
     return this.audit.list(id);
   }
 }

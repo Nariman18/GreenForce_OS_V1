@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { PERMISSIONS, ROLES } from '../constants/access.js';
 import { IdSchema } from './common.js';
 
 export const LoginRequestSchema = z.object({
@@ -11,6 +12,9 @@ export const UserSchema = z.object({
   id: IdSchema,
   email: z.email(),
   name: z.string(),
-  organization: z.string(),
+  role: z.enum(ROLES),
+  organization: z.object({ id: IdSchema, name: z.string(), kind: z.enum(['CLIENT', 'GREEN_WAVE']) }),
+  /** Convenience for the UI; the API checks permissions itself on every request. */
+  permissions: z.array(z.enum(PERMISSIONS)),
 });
 export type User = z.infer<typeof UserSchema>;

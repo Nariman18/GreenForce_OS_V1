@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { MATERIAL_CATEGORIES, SUPPLIER_RESULTS } from '../constants/domain.js';
 import { IdSchema, IsoDateSchema, JurisdictionSchema } from './common.js';
+import { SupplierEsgRatingSchema } from './integrations.js';
 
 export const MaterialCategorySchema = z.enum(MATERIAL_CATEGORIES);
 
@@ -15,6 +16,9 @@ export const SupplierSchema = z.object({
   counted: z.boolean(),
   additionalInfoRequired: z.boolean(),
   additionalInfoNote: z.string().nullable(),
+  /** Live EcoVadis rating when the supplier is linked and the integration is configured; null otherwise. */
+  esg: SupplierEsgRatingSchema.nullable(),
+  ecovadisLinked: z.boolean(),
 });
 export type Supplier = z.infer<typeof SupplierSchema>;
 
@@ -71,6 +75,11 @@ export const MaterialRecommendationSchema = z.object({
   /** Recommended = every scored fit passes, EPD valid, supplier counted and not "Not qualified". */
   recommended: z.boolean(),
   selected: z.boolean(),
+  /** Quantity (in the declared unit) and spend recorded when the material was selected. */
+  quantity: z.number().nullable(),
+  spendAmount: z.number().nullable(),
+  /** For a selected material that should be replaced: the best recommended alternative in the same category. */
+  swapTo: z.object({ materialId: IdSchema, name: z.string(), reason: z.string() }).nullable(),
   warnings: z.array(z.string()),
 });
 export type MaterialRecommendation = z.infer<typeof MaterialRecommendationSchema>;
@@ -82,3 +91,16 @@ export const ProjectMaterialsResponseSchema = z.object({
 export type ProjectMaterialsResponse = z.infer<typeof ProjectMaterialsResponseSchema>;
 
 export const ProjectMaterialParamsSchema = z.object({ id: IdSchema, materialId: IdSchema });
+
+/** All fields optional; an empty body selects the material without quantity or spend. */
+export const SelectMaterialRequestSchema = z
+  .object({
+    quantity: z.number().positive().max(1e9).optional(),
+    spendAmount: z.number().positive().max(1e12).optional(),
+  })
+  .default({});
+export type SelectMaterialRequest = z.infer<typeof SelectMaterialRequestSchema>;
+
+/** Replace a selected material with another of the same category, keeping its quantity and spend. */
+export const SwapMaterialRequestSchema = z.object({ toMaterialId: IdSchema });
+export type SwapMaterialRequest = z.infer<typeof SwapMaterialRequestSchema>;

@@ -4,7 +4,28 @@
 > **The user makes all git commits/pushes — never commit or push.** The Figma prototype is reference-only: never
 > reuse its code or styles.
 
-## 0. Where we are now (updated 2026-11-17)
+## 0. Where we are now (updated 2026-12-20)
+
+- 2026-12-20 audit (read-only): owner rebuilt Docker today; migration `20261123090000_review_gate` IS applied. But the
+  DB was not reseeded (seed skips when suppliers exist), so it has only demo@ (CLIENT_ADMIN): no staff accounts, no
+  rule sign-offs, no submissions. A demo reset at 18:40 the same day restored staff, 11 sign-offs and projects.
+  Seed fixed (2026-12-20): on an existing catalog `seedDemo` now adds missing Green Wave org/staff (create-only, never
+  touches existing users) + rule sign-offs; test backend/test/seed-existing.test.ts; backend 73/73. CTO-feedback
+  work still uncommitted (last commit 736075c). No integration env vars set in backend/.env. Integration report PDF:
+  docs/api-integration-status-2026-12-20.pdf.
+- Integrations live check 2026-12-20: EPREL public API works keyless. Property data is still the demo provider.
+  DAWA closed 1 Oct 2026 (401); Datafordeler GraphQL and Dataforsyningen now need an API key (401 without).
+  EcoVadis/QTSP need paid contracts. Details: docs/implementation-progress.md "Integration audit (2026-12-20)".
+
+- 2026-11-23: implemented the CTO feedback PDF (review gate, admin console, real data sources). Scope per owner:
+  Denmark focus, NO USA/California, Germany frozen (keep existing code, don't extend). EcoVadis = real licensed
+  client, no data until credentials; seal = own Ed25519 key, QTSP (CSC v2) ready. Details: docs/implementation-progress.md "CTO feedback plan".
+- Demo staff accounts: head.compliance@ / analyst@ / gw-admin@greenforce.dev (password = DEMO_USER_PASSWORD);
+  client admin = DEMO_USER_EMAIL. Migration 20261123090000_review_gate not yet applied to the owner's DB.
+- 2026-11-23 end of session: backend + frontend + E2E for the whole CTO PDF DONE (P1-09 California skipped per owner).
+  lint/typecheck/tests (backend 71, frontend 15)/build pass; both Playwright journeys pass on a throwaway harness
+  (never run E2E against the owner's stack: it resets demo data). Next CLI blocks the first `next build` with a
+  security notice — rerun passes; Next 16.4.6 upgrade recommended (not done). Owner still needs to rebuild Docker.
 
 - 2026-11-17 owner direction: European launch, Denmark + Germany only. Read the attached four-page brief and both implementation documents. The owner's geographic change overrides the older brief.
 - Replaced the second jurisdiction across maintained schemas, UI, property fixtures, seed projects/catalog, engine and tests. Germany is an explicit demonstration documentation checklist; it is NOT a validated legal pack. See docs/germany-scope.md.

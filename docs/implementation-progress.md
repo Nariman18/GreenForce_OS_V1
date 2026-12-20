@@ -84,3 +84,118 @@ Next: owner reviews fixture content, exports any needed current demo records, re
 ### Reseed troubleshooting (2026-11-17)
 
 Confirmed from package scripts, seed guard, Dockerfile and Compose: the host seed executes compiled `dist`, seeding skips an existing supplier catalog, and Docker rebuild retains database volumes. Documented the Docker sequence: rebuild application images, execute `node dist/db/cli.js reset` inside the running backend, refresh the browser. Existing README already includes these commands and full reset deletion scope. No application changes or database reset were required/performed for this explanation.
+
+## CTO feedback plan — review gate, admin console, real data sources (2026-11-23)
+
+Source: owner-attached `GreenForce_OS_MVP_CTO_Feedback_5pp.pdf` (P0–P2, §2 review gate, §3 admin console, §4 EU
+core) + admin-portal prototype HTML (functional reference only; no code/styles reused). Owner decisions: Denmark focus,
+no USA/California (P1-09 skipped), Germany frozen (kept, not extended); EcoVadis = real licensed client with no data
+until credentials exist; seal = own Ed25519 key now, QTSP (CSC API v2) ready.
+
+### Backend — done and verified
+
+- Access model (`shared/constants/access.ts`): roles CLIENT_MEMBER/CLIENT_ADMIN/GW_ANALYST/GW_HEAD/GW_ADMIN, one
+  permission matrix for frontend + backend, `@RequirePermission` in the global guard. Clients are scoped to their
+  organisation (404 otherwise); staff read every project but never edit (403); writes return 409 while a submission is
+  open (locked snapshot).
+- P0-01: client verification removed; `PATCH /projects/:id/evidence/:evidenceId/verify` is reviewer-only (403 for
+  clients). Migration resets client self-verifications to PROVIDED.
+- P0-02 + §2: `submissions` module — entry checklist, submit (frozen passport content + SHA-256, deadline 5 business
+  days, at-risk < 60 h, second approver when CC3+/BK3+), withdraw, resubmission; staff queue tabs, workspace,
+  assign, rule accept/query (note required), document verify/reject (note required), accept-passing,
+  approve / second-approve (different approver) / request changes (unlocks, item list) / reject (reason code + note).
+  Compare-and-set status transitions; every action audited with the snapshot fingerprint.
+- Passport: live record is always a draft; verified versions are issued only on approval, hash-chained and sealed
+  (Ed25519 advanced seal, JWKS at `/public/seal/keys`; CSC API v2 QTSP adapter via env). EU core (`eu-core/1`) +
+  national pack in the content. Legacy self-issued versions are marked LEGACY_UNVERIFIED. Share links (P2-13): token
+  shown once, hash stored, expiry, revoke, access log with salted IP hash. Public verify endpoint.
+- P0-03: readiness 20/40/40, provided counts half, verified full, capped at 60 while a rule fails.
+- P1-07: swap-to-recommended keeps quantity/spend and the original baseline; the DK climate check applies
+  `(gwpNew − gwpOld) × quantity / (GFA × 50)` to the declared LCA (Nordhavn 8.1 → 7.35 after swapping 1 450 m³ CEM I).
+- P1-08: EIFO green investment loan rule (DK-FUND-EIFO) for private projects with a documentable green effect;
+  funding response lists set-aside programmes separately (`notApplicable`).
+- P1-10: rule versions (ruleset/rule) + Head of Compliance sign-offs (`rule_sign_offs`) → provenance on every rule
+  evaluation and in the passport; rule library + sign-off endpoint.
+- §3: admin endpoints — overview KPIs, queue, workspace, organisations (tier Seed/Sprout/Bloom), team, audit log
+  (governance events have no project), rule library, suppliers + EcoVadis link/sync, integrations status.
+- Sustainability grade A–G (`sustainability-score.ts`, preview, outside the fingerprint): embodied carbon 35 %
+  (LCA vs limit 70 % + valid-EPD share 30 %), operational energy 25 % (demand vs frame 60 % + EPREL classes 40 %),
+  supplier ESG 25 % (spend-weighted EcoVadis, unrated 25, theme < 30 −5), verified documentation 15 %.
+- Real data sources: EPREL public API (`GET /api/product/{n}`, `/api/product-groups`, keyless; verified live
+  2026-11-23 with registration 1458203 → lightsources, class F, range A_G), cached 7 days; EcoVadis licensed API
+  client (OAuth password grant + scorecard path, both configurable — exact paths come with the licence docs; not
+  verifiable without credentials). No mock ratings anywhere.
+- Seed (P2-11): organisations (client tier BLOOM, Green Wave), neutral staff accounts (`DEMO_STAFF`), material
+  quantities/spend, realistic multi-page sample PDFs marked DEMO, DK rule sign-offs, Tingbjerg submitted for review.
+  Seed now runs through the Nest container (CLI app context / ModuleRef) so it always matches the real wiring.
+- Migration `20261123090000_review_gate` (hand-edited for existing data). NOT yet applied to the owner's DB — it is
+  applied by the normal compose `migrate` job / `npm run db:migrate`.
+
+Checks actually run: shared build; backend `tsc --noEmit`; backend tests 71/71 (engine 21, review-gate 12 new unit
+tests, API 36 incl. the full submit → query → request changes → resubmit → first + second approval → sealed passport
+→ public verify → share/log/revoke journey, demo reset 2) on PostgreSQL 5433 in isolated schemas; Prettier + ESLint
+on backend/shared clean; migrations applied to a scratch DB + `prisma migrate diff` drift exit 0 (scratch dropped).
+Known upstream noise: pg "client.query() while executing" deprecation warning from @prisma/adapter-pg batches.
+
+### Frontend — done and verified
+
+- One step list 1–9 (`WorkflowStrip`, project tabs) incl. 8 Green Wave review and 9 Verified passport (P1-04).
+- Role-aware shell: review console for staff, New project only with `project.edit`; Reset demo moved into an
+  **Admin** menu behind a confirmation, only for `demo.reset` in demo mode (P1-06). Staff land on `/admin`.
+- Readiness panel shows provided vs verified and the 60 % cap (P0-03); rule cards + passport show provenance (P1-10).
+- Client: no verify/issue buttons; lock banner + read-only forms while locked (`useProjectEditable`); step 8 review
+  page (entry checklist, submit/resubmit, withdraw, changes-requested items, timeline); step 7 draft passport with
+  "Draft — not verified" watermark (screen/print) and DRAFT JSON; step 9 verified passport with seal, EU core,
+  public-verification link, share links (create once-shown URL, expiry, revoke, access log).
+- Dashboard status filters by review state; sustainability card (preview); Swap to recommended; EPREL products;
+  funding "not applicable" list; cost row hidden (P2-12); energy label fields in DK measurements.
+- Public pages `/verify/:greenforceId/:version` and `/share/:token` (proxy lets them through without a session).
+- Console `/admin`: overview KPIs + data-source status, queue tabs, review workspace (accept/query rules, verify/
+  reject documents with notes, accept passing, assign to me, approve / countersign / request changes / reject with
+  reason), clients, suppliers & EcoVadis link/sync, EU coverage, rule library + sign-off, audit log, team.
+- P1-05: every API request times out after 20 s into an error state with "Try again"; login warms the API and shows
+  status; `npm run warm [-- url]` (`scripts/warm-up.mjs`) waits for health and pre-loads pages after deploys.
+- Shared hooks: `useProjectMutation` / `useAdminMutation` (no per-hook invalidation duplication), `useCan`,
+  `ConfirmAction`, `NoteDecision`, `Table`, `EvidenceFileLine`, `PassportDocument` reused by draft/verified/share.
+
+Checks actually run (2026-11-23): `npm run lint` ✓, `npm run typecheck` ✓ (all workspaces), frontend vitest 15/15,
+backend 71/71, frontend production build ✓ (the Next CLI stops the FIRST build with a security-advisory notice;
+an immediate re-run completes — see below). Playwright: both journeys passed (client German journey with draft
+passport; review gate: locked project → reviewer verifies/approves in the console → sealed verified passport →
+share link opened without a session) on a throwaway harness — scratch DB `gf_e2e` in the greenforce Postgres,
+API :4101, web :3101 — then servers stopped and DB/uploads dropped. The owner's running Docker stack and data were
+NOT touched; its images are still the old build and migration `20261123090000_review_gate` is not applied there yet.
+
+Security note: `npm audit --omit=dev` reports Next 16.4.4 advisories (moderate; fixed in 16.4.6) and `effect` via
+Prisma (high). No dependency upgrades were made in this task — recommended next step.
+
+### Next steps
+
+1. Owner: review, commit. Then `docker compose up -d --build` (the compose `migrate` job applies the migration,
+   which converts organisations, resets client self-verifications to PROVIDED and marks old passport versions
+   LEGACY_UNVERIFIED); reseed only if wanted (`docker compose exec backend node dist/db/cli.js reset` deletes ALL
+   domain data).
+2. Upgrade Next to 16.4.6 and review the Prisma/effect advisory.
+3. EcoVadis licence → confirm endpoint paths, set `ECOVADIS_*`. Production seal key (`SEAL_PRIVATE_KEY`), later a
+   QTSP contract for the qualified seal.
+4. Sign off the sustainability weights; user management UI for roles/organisations.
+
+## Integration audit (2026-12-20, read-only)
+
+Checks actually run: image dates (rebuilt 2026-12-20), `_prisma_migrations` (review_gate applied 2026-12-20),
+`users` (only demo@ CLIENT_ADMIN), suppliers with EcoVadis id 0, rule_sign_offs 0, submissions 0; backend logs warn
+dev seal key + dev JWT_SECRET; live HTTP probes: EPREL `/api/product/1458203` 200 (no key); DAWA autocomplete 401;
+`graphql.datafordeler.dk/Flexible/v1` 401; Dataforsyningen gsearch 401; geoserver.plandata.dk unreachable from here.
+No code changed, no reset, no commits.
+
+Findings: (1) staff accounts/sign-offs/submissions missing in the owner's DB because the seed skips an existing
+catalog — fix by a non-destructive staff upsert or an owner-run reset. (2) Only EPREL is a live source; property data
+is demo; DAWA closed 1 Oct 2026 → real DK adapter must use Datafordeler (GraphQL, API key/OAuth) and Adressevælgeren /
+Dataforsyningen (token). (3) EcoVadis and QTSP need paid contracts; ECO Portal (EPDs) API has a fee for commercial use.
+
+Follow-up (2026-12-20): a demo reset at 18:40 restored staff accounts (3), rule sign-offs (11) and projects in the
+owner's DB. Code fix: `seedDemo` on an existing catalog now runs `ensureDemoStaff` (upserts the Green Wave org,
+creates only missing staff accounts, never updates existing users) + `seedRuleSignOffs`, then returns null; CLI
+message updated. New test `backend/test/seed-existing.test.ts` (2 tests). Checks run: backend tsc ✓, backend vitest
+73/73 ✓, ESLint + Prettier on changed files ✓. Report for the owner: `docs/api-integration-status-2026-12-20.pdf`
+(rendered with headless Chrome, 3 pages). No commits.

@@ -6,7 +6,15 @@ import {
   SUPPLIER_RESULT_LABELS,
   type SupplierResult,
 } from '@greenforce/shared';
-import { AlertTriangle, ArrowRight, CheckCircle2, Info, PackageSearch, XCircle } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowRight,
+  ArrowRightLeft,
+  CheckCircle2,
+  Info,
+  PackageSearch,
+  XCircle,
+} from 'lucide-react';
 import { useState } from 'react';
 import { Badge, type BadgeTone } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -15,8 +23,16 @@ import { Alert, EmptyState, ErrorState, PageSkeleton } from '@/components/ui/fee
 import { ProgressBar } from '@/components/ui/progress';
 import { cn } from '@/lib/cn';
 import { formatDate, formatNumber } from '@/lib/format';
-import { useProjectMaterials, useToggleMaterial } from '@/lib/queries';
+import { useProjectEditable } from '@/lib/access';
+import {
+  useDeselectMaterial,
+  useProject,
+  useProjectMaterials,
+  useSelectMaterial,
+  useSwapMaterial,
+} from '@/lib/queries';
 import { useProjectId } from '../project-context';
+import { EnergyProducts } from './energy-products';
 
 const SUPPLIER_TONE: Record<SupplierResult, BadgeTone> = {
   QUALIFIED: 'success',
@@ -26,10 +42,21 @@ const SUPPLIER_TONE: Record<SupplierResult, BadgeTone> = {
 
 const FIT_ICON = { PASS: CheckCircle2, FAIL: XCircle, INFO: Info } as const;
 
-function MaterialCard({ entry, projectId }: { entry: MaterialRecommendation; projectId: string }) {
-  const toggle = useToggleMaterial(projectId);
+function MaterialCard({
+  entry,
+  projectId,
+  editable,
+}: {
+  entry: MaterialRecommendation;
+  projectId: string;
+  editable: boolean;
+}) {
+  const select = useSelectMaterial(projectId);
+  const deselect = useDeselectMaterial(projectId);
+  const swap = useSwapMaterial(projectId);
   const { material, fits } = entry;
   const { supplier } = material;
+  const error = select.error ?? deselect.error ?? swap.error;
 
   return (
     <Card className={cn('flex flex-col p-5', entry.selected && 'ring-2 ring-pine-500')}>
@@ -48,6 +75,12 @@ function MaterialCard({ entry, projectId }: { entry: MaterialRecommendation; pro
           <p className="text-sm text-muted">
             {material.manufacturer} · {material.description}
           </p>
+          {entry.selected && entry.quantity !== null && (
+            <p className="mt-1 text-sm">
+              Quantity <span className="font-medium tabular-nums">{formatNumber(entry.quantity)}</span>{' '}
+              <span className="text-muted">× {material.declaredUnit}</span>
+            </p>
+          )}
         </div>
       </div>
 
@@ -126,6 +159,16 @@ function MaterialCard({ entry, projectId }: { entry: MaterialRecommendation; pro
           <span className="text-xs tabular-nums text-muted">{supplier.ratingScore}/100</span>
         </div>
         <p className="mt-2 text-xs text-muted">
+          EcoVadis:{' '}
+          {supplier.esg ? (
+            <span className="font-medium text-ink">
+              {supplier.esg.overallScore}/100{supplier.esg.medal ? ` · ${supplier.esg.medal}` : ''}
+            </span>
+          ) : (
+            <span className="font-medium">Not rated</span>
+          )}
+        </p>
+        <p className="mt-1 text-xs text-muted">
           Documentation valid to {formatDate(supplier.documentationValidTo)} ·{' '}
           {supplier.counted ? (
             <span className="font-medium text-pine-700">counted</span>
@@ -146,22 +189,48 @@ function MaterialCard({ entry, projectId }: { entry: MaterialRecommendation; pro
         </ul>
       )}
 
-      <div className="mt-auto pt-4">
-        <Button
-          variant={entry.selected ? 'secondary' : 'primary'}
-          size="sm"
-          className="w-full"
-          loading={toggle.isPending}
-          onClick={() => toggle.mutate({ materialId: material.id, select: !entry.selected })}
-        >
-          {entry.selected ? 'Remove from project' : 'Select for project'}
-        </Button>
-        {toggle.isError && (
-          <Alert tone="danger" className="mt-2">
-            {toggle.error.message}
-          </Alert>
-        )}
-      </div>
+      {entry.swapTo && (
+        <div className="mt-3 rounded-lg border border-pine-200 bg-pine-50/60 p-3 text-sm">
+          <p>
+            <span className="font-medium">Recommended swap:</span> {entry.swapTo.name}
+          </p>
+          <p className="text-xs text-muted">
+            {entry.swapTo.reason}. Re-runs the climate check with the same quantity.
+          </p>
+          {editable && (
+            <Button
+              size="sm"
+              className="mt-2"
+              icon={<ArrowRightLeft className="size-4" aria-hidden />}
+              loading={swap.isPending}
+              onClick={() => swap.mutate({ materialId: material.id, toMaterialId: entry.swapTo!.materialId })}
+            >
+              Swap to recommended
+            </Button>
+          )}
+        </div>
+      )}
+
+      {editable && (
+        <div className="mt-auto pt-4">
+          <Button
+            variant={entry.selected ? 'secondary' : 'primary'}
+            size="sm"
+            className="w-full"
+            loading={select.isPending || deselect.isPending}
+            onClick={() =>
+              entry.selected ? deselect.mutate(material.id) : select.mutate({ materialId: material.id })
+            }
+          >
+            {entry.selected ? 'Remove from project' : 'Select for project'}
+          </Button>
+        </div>
+      )}
+      {error && (
+        <Alert tone="danger" className="mt-2">
+          {error.message}
+        </Alert>
+      )}
     </Card>
   );
 }
@@ -169,6 +238,8 @@ function MaterialCard({ entry, projectId }: { entry: MaterialRecommendation; pro
 export default function MaterialsPage() {
   const id = useProjectId();
   const materials = useProjectMaterials(id);
+  const project = useProject(id);
+  const { editable } = useProjectEditable(project.data);
   const [recommendedOnly, setRecommendedOnly] = useState(false);
 
   if (materials.isPending) return <PageSkeleton />;
@@ -214,10 +285,12 @@ export default function MaterialsPage() {
       ) : (
         <div className="grid gap-4 md:grid-cols-2 2xl:grid-cols-3">
           {entries.map((entry) => (
-            <MaterialCard key={entry.material.id} entry={entry} projectId={id} />
+            <MaterialCard key={entry.material.id} entry={entry} projectId={id} editable={editable} />
           ))}
         </div>
       )}
+
+      <EnergyProducts projectId={id} editable={editable} />
     </div>
   );
 }

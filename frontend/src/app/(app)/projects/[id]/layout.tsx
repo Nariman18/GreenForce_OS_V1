@@ -1,14 +1,16 @@
 'use client';
 
-import { JURISDICTION_LABELS } from '@greenforce/shared';
+import { JURISDICTION_LABELS, WORKFLOW_STEPS, type WorkflowStepKey } from '@greenforce/shared';
 import { ArrowLeft, Fingerprint, MapPin, Scale } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { type ReactNode, useEffect, useRef } from 'react';
+import { LockBanner, ReviewStateBadge } from '@/components/review-status';
 import { Badge } from '@/components/ui/badge';
 import { Card } from '@/components/ui/card';
 import { ErrorState, PageSkeleton } from '@/components/ui/feedback';
 import { Ring } from '@/components/ui/progress';
+import { stepHref } from '@/components/workflow-steps';
 import { cn } from '@/lib/cn';
 import { useCompliance, useProject } from '@/lib/queries';
 import { useProjectId } from './project-context';
@@ -40,21 +42,18 @@ export default function ProjectLayout({ children }: { children: ReactNode }) {
   }
 
   const result = compliance.data;
+  const { review } = project.data;
   const base = `/projects/${id}`;
-  const tabs = [
-    { href: base, label: 'Property', step: 1 },
-    { href: `${base}/setup`, label: 'Setup', step: 2 },
-    { href: `${base}/requirements`, label: 'Requirements', step: 3, count: result?.fixList.length },
-    {
-      href: `${base}/evidence`,
-      label: 'Evidence',
-      step: 4,
-      meta: result ? `${result.readiness.proofIn.done}/${result.readiness.proofIn.total}` : undefined,
-    },
-    { href: `${base}/materials`, label: 'Materials & suppliers', step: 5 },
-    { href: `${base}/funding`, label: 'Funding', step: 6 },
-    { href: `${base}/passport`, label: 'Passport', step: 7 },
-  ];
+  const meta: Partial<Record<WorkflowStepKey, { count?: number; text?: string }>> = {
+    requirements: { count: result?.fixList.length },
+    evidence: result
+      ? { text: `${result.readiness.proofProvided.done}/${result.readiness.proofProvided.total}` }
+      : undefined,
+    review:
+      review.state === 'CHANGES_REQUESTED' ? { count: review.current?.changeRequests.length } : undefined,
+    verified: review.verifiedPassportVersion ? { text: `v${review.verifiedPassportVersion}` } : undefined,
+  };
+  const tabs = WORKFLOW_STEPS.map((step) => ({ ...step, href: stepHref(id, step.key), ...meta[step.key] }));
   const { property } = project.data;
 
   return (
@@ -80,6 +79,7 @@ export default function ProjectLayout({ children }: { children: ReactNode }) {
               ) : (
                 result && <Badge tone="warning">Edition not resolved</Badge>
               )}
+              <ReviewStateBadge state={review.state} />
             </div>
             <h1 className="text-xl font-semibold tracking-tight sm:text-2xl">{project.data.name}</h1>
             <p className="mt-1 flex items-start gap-1 text-sm text-muted">
@@ -128,7 +128,7 @@ export default function ProjectLayout({ children }: { children: ReactNode }) {
                         {tab.count}
                       </span>
                     ) : null}
-                    {tab.meta && <span className="text-xs font-normal text-muted">{tab.meta}</span>}
+                    {tab.text && <span className="text-xs font-normal text-muted">{tab.text}</span>}
                   </Link>
                 </li>
               );
@@ -136,6 +136,8 @@ export default function ProjectLayout({ children }: { children: ReactNode }) {
           </ul>
         </nav>
       </Card>
+
+      <LockBanner review={review} projectId={id} />
 
       {children}
     </div>

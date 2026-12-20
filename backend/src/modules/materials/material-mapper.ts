@@ -3,13 +3,52 @@ import {
   type Material,
   type MaterialCategory,
   type Supplier,
+  type SupplierEsgRating,
   type SupplierResult,
 } from '@greenforce/shared';
-import type { Material as MaterialRow, Supplier as SupplierRow } from '../../generated/prisma/client.js';
+import type {
+  Material as MaterialRow,
+  Prisma,
+  ProjectMaterial,
+  Supplier as SupplierRow,
+  SupplierEsgRating as EsgRow,
+} from '../../generated/prisma/client.js';
 import { dateOnly } from '../../common/clock.js';
 import type { EngineMaterial } from '../compliance/engine/types.js';
 
-export function toSupplier(row: SupplierRow, today: string): Supplier {
+/** Relations every material read needs; pass to Prisma `include`. */
+export const MATERIAL_INCLUDE = {
+  supplier: { include: { esgRating: true } },
+} as const satisfies Prisma.MaterialInclude;
+
+type SupplierWithRating = SupplierRow & { esgRating: EsgRow | null };
+export type MaterialWithSupplier = MaterialRow & { supplier: SupplierWithRating };
+
+/** A material selected for a project, with what was recorded at selection. */
+export interface SelectedMaterial {
+  material: Material;
+  quantity: number | null;
+  spendAmount: number | null;
+  replaced: { id: string; name: string; gwp: number | null } | null;
+}
+
+export function toEsgRating(row: EsgRow): SupplierEsgRating {
+  return {
+    source: 'ECOVADIS',
+    overallScore: row.overallScore,
+    themes: {
+      environment: row.environment,
+      laborHumanRights: row.laborHumanRights,
+      ethics: row.ethics,
+      sustainableProcurement: row.sustainableProcurement,
+    },
+    medal: row.medal,
+    validUntil: row.validUntil ? dateOnly(row.validUntil) : null,
+    fetchedAt: row.fetchedAt.toISOString(),
+  };
+}
+
+export function toSupplier(row: SupplierWithRating, today: string): Supplier {
   const documentationValidTo = dateOnly(row.documentationValidTo);
   return {
     id: row.id,
@@ -21,10 +60,12 @@ export function toSupplier(row: SupplierRow, today: string): Supplier {
     counted: documentationValidTo >= today,
     additionalInfoRequired: row.additionalInfoRequired,
     additionalInfoNote: row.additionalInfoNote,
+    esg: row.esgRating ? toEsgRating(row.esgRating) : null,
+    ecovadisLinked: row.ecovadisId !== null,
   };
 }
 
-export function toMaterial(row: MaterialRow & { supplier: SupplierRow }, today: string): Material {
+export function toMaterial(row: MaterialWithSupplier, today: string): Material {
   const validFrom = row.epdValidFrom ? dateOnly(row.epdValidFrom) : null;
   const validTo = row.epdValidTo ? dateOnly(row.epdValidTo) : null;
   return {
@@ -52,7 +93,24 @@ export function toMaterial(row: MaterialRow & { supplier: SupplierRow }, today: 
   };
 }
 
-export function toEngineMaterial(material: Material): EngineMaterial {
+export function toSelectedMaterial(
+  row: ProjectMaterial & {
+    material: MaterialWithSupplier;
+    replaces: { id: string; name: string; gwp: number | null } | null;
+  },
+  today: string,
+): SelectedMaterial {
+  return {
+    material: toMaterial(row.material, today),
+    quantity: row.quantity,
+    spendAmount: row.spendAmount,
+    replaced: row.replaces,
+  };
+}
+
+export function toEngineMaterial(selection: SelectedMaterial | Material): EngineMaterial {
+  const { material, quantity, replaced } =
+    'material' in selection ? selection : { material: selection, quantity: null, replaced: null };
   return {
     id: material.id,
     name: material.name,
@@ -62,5 +120,7 @@ export function toEngineMaterial(material: Material): EngineMaterial {
     epdValid: material.epd?.valid ?? false,
     supplierCounted: material.supplier.counted,
     attributes: material.attributes,
+    quantity,
+    replaced: replaced ? { name: replaced.name, gwp: replaced.gwp } : null,
   };
 }

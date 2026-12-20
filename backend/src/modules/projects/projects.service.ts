@@ -1,11 +1,12 @@
-import { BadRequestException, Inject, Injectable } from '@nestjs/common';
-import type {
-  CreateProjectRequest,
-  ProjectDetail,
-  ProjectMeasurements,
-  ProjectSetup,
-  ProjectSummary,
-  User,
+import { BadRequestException, ForbiddenException, Inject, Injectable } from '@nestjs/common';
+import {
+  can,
+  type CreateProjectRequest,
+  type ProjectDetail,
+  type ProjectMeasurements,
+  type ProjectSetup,
+  type ProjectSummary,
+  type User,
 } from '@greenforce/shared';
 import { type Database, PRISMA } from '../../db/prisma.js';
 import { AuditService } from '../audit/audit.service.js';
@@ -24,7 +25,7 @@ export class ProjectsService {
   ) {}
 
   async list(user: User): Promise<ProjectSummary[]> {
-    const rows = await this.repository.listOwned(user.id);
+    const rows = await this.repository.listAccessible(user);
     return Promise.all(
       rows.map(async (row) => {
         const { detail, result } = await this.compliance.evaluateRow(row);
@@ -36,6 +37,7 @@ export class ProjectsService {
           address: detail.property.address,
           readiness: result.readiness,
           openIssues: result.fixList.length,
+          review: detail.review,
           createdAt: detail.createdAt,
           updatedAt: detail.updatedAt,
         };
@@ -44,10 +46,12 @@ export class ProjectsService {
   }
 
   async create(user: User, request: CreateProjectRequest): Promise<ProjectDetail> {
+    if (!can(user.role, 'project.edit')) throw new ForbiddenException('Only client accounts create projects');
     const property = await this.properties.upsert(request.jurisdiction, request.sourceRef);
     const row = await this.db.project.create({
       data: {
         ownerId: user.id,
+        organizationId: user.organization.id,
         propertyId: property.id,
         name: request.name,
         jurisdiction: request.jurisdiction,
@@ -56,17 +60,17 @@ export class ProjectsService {
       },
     });
     await this.audit.record(row.id, user.id, 'project.created', `Project created for ${property.address}`, {
-      greenforceId: property.greenforceId,
+      data: { greenforceId: property.greenforceId },
     });
     return this.repository.detail(row);
   }
 
   async get(user: User, projectId: string): Promise<ProjectDetail> {
-    return this.repository.detail(await this.repository.findOwned(projectId, user.id));
+    return this.repository.detail(await this.repository.findAccessible(projectId, user));
   }
 
   async updateSetup(user: User, projectId: string, setup: ProjectSetup): Promise<ProjectDetail> {
-    const row = await this.repository.findOwned(projectId, user.id);
+    const row = await this.repository.findAccessible(projectId, user, 'write');
     assertJurisdiction(row.jurisdiction, setup.jurisdiction);
     const updated = await this.db.project.update({ where: { id: row.id }, data: { setup } });
     const declared = Object.keys(setup).filter((key) => key !== 'jurisdiction').length;
@@ -84,7 +88,7 @@ export class ProjectsService {
     projectId: string,
     measurements: ProjectMeasurements,
   ): Promise<ProjectDetail> {
-    const row = await this.repository.findOwned(projectId, user.id);
+    const row = await this.repository.findAccessible(projectId, user, 'write');
     assertJurisdiction(row.jurisdiction, measurements.jurisdiction);
     const updated = await this.db.project.update({ where: { id: row.id }, data: { measurements } });
     await this.audit.record(row.id, user.id, 'project.measurements_updated', 'Design measurements updated');

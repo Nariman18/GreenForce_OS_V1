@@ -1,5 +1,5 @@
 import type { ComputedCheck, CriterionStatus } from '@greenforce/shared';
-import type { ApplicabilityResult, EditionDef } from './types.js';
+import type { ApplicabilityResult, EditionDef, EngineMaterial } from './types.js';
 
 /** Labels of the fields in `labels` that are undefined in `values`. */
 export function missingFacts<T extends object>(
@@ -42,6 +42,8 @@ export function limitCheck(args: {
   unit: string;
   comparator: 'lte' | 'gte';
   missingHint: string;
+  /** Extra context appended to the explanation (e.g. how the measured value was derived). */
+  note?: string;
 }): ComputedCheck {
   const { label, measured, limit, unit, comparator } = args;
   if (measured === undefined) {
@@ -64,8 +66,38 @@ export function limitCheck(args: {
     limit,
     unit,
     comparator,
-    explanation: `${formatNumber(measured)} ${unit} ${pass ? 'meets' : 'does not meet'} the limit of ${symbol} ${formatNumber(limit)} ${unit}.`,
+    explanation: `${formatNumber(measured)} ${unit} ${pass ? 'meets' : 'does not meet'} the limit of ${symbol} ${formatNumber(limit)} ${unit}.${args.note ? ` ${args.note}` : ''}`,
   };
+}
+
+/**
+ * Change in whole-life climate impact (kg CO₂e/m²/yr) from materials swapped in GreenForce: for each swap with a
+ * recorded quantity, (new GWP − replaced GWP) × quantity, spread over the floor area and the reference period.
+ * Only swaps where both GWP values are known count; the declared LCA result is the baseline.
+ */
+export function materialSwapAdjustment(
+  materials: EngineMaterial[],
+  floorAreaM2: number,
+  referenceYears: number,
+): { delta: number; notes: string[] } {
+  const swaps = materials.filter(
+    (material) =>
+      material.replaced?.gwp != null &&
+      material.gwp != null &&
+      material.quantity != null &&
+      material.quantity > 0,
+  );
+  const notes: string[] = [];
+  let delta = 0;
+  for (const material of swaps) {
+    const change =
+      ((material.gwp! - material.replaced!.gwp!) * material.quantity!) / (floorAreaM2 * referenceYears);
+    delta += change;
+    notes.push(
+      `${material.replaced!.name} → ${material.name} (${change >= 0 ? '+' : ''}${formatNumber(change)})`,
+    );
+  }
+  return { delta: Math.round(delta * 100) / 100, notes };
 }
 
 /** Yes/no check (e.g. "no fossil boiler"). Undefined → UNDECIDED. */

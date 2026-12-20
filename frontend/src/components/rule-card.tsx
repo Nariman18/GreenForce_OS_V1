@@ -3,11 +3,20 @@ import {
   type Criterion,
   RULE_CATEGORY_LABELS,
   type RuleEvaluation,
+  type RuleProvenance,
 } from '@greenforce/shared';
-import { ArrowRight, BookOpen, CheckCircle2, CircleHelp, Lightbulb, XCircle } from 'lucide-react';
+import {
+  ArrowRight,
+  BookOpen,
+  CheckCircle2,
+  CircleHelp,
+  Lightbulb,
+  ShieldCheck,
+  XCircle,
+} from 'lucide-react';
 import Link from 'next/link';
 import { cn } from '@/lib/cn';
-import { formatNumber } from '@/lib/format';
+import { formatDate, formatNumber } from '@/lib/format';
 import { Badge } from './ui/badge';
 import { Card } from './ui/card';
 import { VerdictBadge } from './verdict-badge';
@@ -74,6 +83,20 @@ export function CriteriaList({ criteria }: { criteria: Criterion[] }) {
   );
 }
 
+/** "Rule v… · signed off · next review …" (CTO feedback P1-10), on rule cards and in the passport. */
+export function RuleProvenanceLine({ provenance }: { provenance: RuleProvenance }) {
+  const signedOff = provenance.status === 'SIGNED_OFF';
+  return (
+    <p className={cn('flex items-center gap-1.5 text-xs', signedOff ? 'text-pine-800' : 'text-amber-800')}>
+      <ShieldCheck className="size-3.5 shrink-0" aria-hidden />
+      Rule v{provenance.version} ·{' '}
+      {signedOff
+        ? `signed off by ${provenance.signedOffBy} · next review ${formatDate(provenance.nextReviewAt)}`
+        : 'not yet signed off by the Head of Compliance'}
+    </p>
+  );
+}
+
 export function RuleCard({
   rule,
   projectId,
@@ -84,7 +107,9 @@ export function RuleCard({
   showDetails: boolean;
 }) {
   const setAside = rule.applicability === 'SET_ASIDE';
-  const provided = rule.evidence.filter((entry) => entry.status !== 'MISSING').length;
+  const provided = rule.evidence.filter(
+    (entry) => entry.status === 'PROVIDED' || entry.status === 'VERIFIED',
+  ).length;
 
   return (
     <Card id={rule.ruleId} className={cn('scroll-mt-24 p-5', setAside && 'bg-stone-50/70 shadow-none')}>
@@ -137,12 +162,15 @@ export function RuleCard({
         </p>
       )}
 
-      {showDetails && (
-        <p className="mt-3 flex items-start gap-1.5 text-xs text-muted">
-          <BookOpen className="mt-px size-3.5 shrink-0" aria-hidden />
-          {rule.citation}
-        </p>
-      )}
+      <div className="mt-3 space-y-1">
+        <RuleProvenanceLine provenance={rule.provenance} />
+        {showDetails && (
+          <p className="flex items-start gap-1.5 text-xs text-muted">
+            <BookOpen className="mt-px size-3.5 shrink-0" aria-hidden />
+            {rule.citation}
+          </p>
+        )}
+      </div>
     </Card>
   );
 }

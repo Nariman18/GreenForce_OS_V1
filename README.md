@@ -39,18 +39,22 @@ Project address → Property intelligence → Project setup → Applicable requi
 
 ## Features
 
-| Brief step               | What the MVP does                                                                                                                                                                                               |
-| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1. Address search        | Jurisdiction-aware search; the backend resolves the property and issues a deterministic **GreenForce ID** (e.g. `GF-DK-T9S3-5J1P`).                                                                             |
-| 2. Property intelligence | DK: BBR use, year, area, heating, cadastral parcel, municipality, authority, funding route. DE: cadastral parcel, metric areas, land use, federal state, local authority, planning and heritage/flood overlays. |
-| 3. Project setup         | Declarations per jurisdiction (validated by shared Zod schemas) + design measurements (LCA result, energy demand, …).                                                                                           |
-| 4. Requirements          | Rule engine resolves the edition from the application/permit date and reports rules **checked / apply / set aside / can't decide**, each with its reason.                                                       |
-| 5. Verdicts              | Confirmed · Passes · Fails — fix needed · Proof missing · Proof in progress · Pack complete · Can't decide yet, plus a ranked **"What do I need to fix?"** list.                                                |
-| 6. Evidence              | Upload per requirement (type + magic-byte checks, 10 MB), **server-side SHA-256**, verify, download, remove, or link a selected material's EPD.                                                                 |
-| 7. Passport              | Live record + immutable versions, each chained to the previous fingerprint; formal statement for owners/lenders/plan checkers; print & JSON export; history.                                                    |
-| 8. Readiness             | Mean of **rules decided**, **proof in** and **computed checks passing**.                                                                                                                                        |
-| 9. Funding               | Landsbyggefonden renovation support: eligibility criteria, information requirements, links to compliance status; the six contractor questions.                                                                  |
-| 10. Materials            | Catalog scored against applicable rules: GWP vs limits, EPD validity, Euroclass, supplier rating/result, "counted" validity, info required.                                                                     |
+| Brief step               | What the MVP does                                                                                                                                                                                                                                                                                  |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1. Address search        | Jurisdiction-aware search; the backend resolves the property and issues a deterministic **GreenForce ID** (e.g. `GF-DK-T9S3-5J1P`).                                                                                                                                                                |
+| 2. Property intelligence | DK: BBR use, year, area, heating, cadastral parcel, municipality, authority, funding route. DE: cadastral parcel, metric areas, land use, federal state, local authority, planning and heritage/flood overlays.                                                                                    |
+| 3. Project setup         | Declarations per jurisdiction (validated by shared Zod schemas) + design measurements (LCA result, energy demand, …).                                                                                                                                                                              |
+| 4. Requirements          | Rule engine resolves the edition from the application/permit date and reports rules **checked / apply / set aside / can't decide**, each with its reason.                                                                                                                                          |
+| 5. Verdicts              | Confirmed · Passes · Fails — fix needed · Proof missing · Proof in progress · Pack complete · Can't decide yet, plus a ranked **"What do I need to fix?"** list.                                                                                                                                   |
+| 6. Evidence              | Upload per requirement (type + magic-byte checks, 10 MB), **server-side SHA-256**, download, remove, or link a selected material's EPD. Only Green Wave reviewers verify or reject documents.                                                                                                      |
+| 7. Passport (draft)      | Live record, always a **draft watermarked "not verified"** (screen, print, JSON); EU core + national pack; formal statement; history.                                                                                                                                                              |
+| 8. Green Wave review     | Entry checklist → **Submit for Green Wave review** locks a fingerprinted snapshot (409 on edits) → reviewer accepts/queries rules and verifies/rejects documents → approve (second approver for CC3+/BK3+), request changes, or reject with a reason. 5-business-day deadline, flagged under 60 h. |
+| 9. Verified passport     | Issued only on approval: hash-chained, **sealed** (Ed25519 advanced seal; QTSP-ready), public verification page, read-only share links with expiry, revocation and an access log.                                                                                                                  |
+| Readiness                | Rules decided 20 % · proof 40 % (verified counts fully, provided half) · computed checks 40 %; **capped at 60 %** while any rule fails.                                                                                                                                                            |
+| Funding                  | Denmark: Landsbyggefonden (social-housing renovation) and EIFO green investment loans (commercial projects); programmes that don't apply are listed with the reason.                                                                                                                               |
+| Materials                | Catalog scored against applicable rules; **Swap to recommended** keeps quantity and re-runs the climate check; supplier EcoVadis rating; energy-labelled products looked up live in **EPREL**.                                                                                                     |
+| Sustainability grade     | A–G preview (embodied carbon 35 %, operational energy 25 %, supplier ESG 25 %, verified documentation 15 %), kept outside the passport fingerprint.                                                                                                                                                |
+| Review console           | `/admin` for Green Wave staff: KPIs, queue tabs, review workspace, clients (Seed/Sprout/Bloom), suppliers & ratings, EU coverage, rule library with Head of Compliance sign-off, audit log, team.                                                                                                  |
 
 Rule packs: **DK** — BR18 2018 / 2023 / July 2025 editions: LCA documentation, climate limits by building type,
 construction-process limit, energy frame, renovation components, fossil-boiler ban, construction & fire classes,
@@ -128,7 +132,10 @@ is in use.
 Startup order: `postgres` (healthy) → `migrate` (one-shot: `prisma migrate deploy`, then the idempotent demo seed when
 `DEMO_MODE=true`) → `backend` (healthy) → `frontend`.
 
-- Frontend: **http://localhost:3000** — sign in with `demo@greenforce.dev` / `GreenForce-Demo-2026` (or your overrides)
+- Frontend: **http://localhost:3000** — sign in with `demo@greenforce.dev` / `GreenForce-Demo-2026` (client admin, or
+  your overrides). Green Wave demo staff share the same password: `head.compliance@greenforce.dev` (Head of
+  Compliance — approves, signs off rules), `analyst@greenforce.dev` (reviews items, requests changes),
+  `gw-admin@greenforce.dev` (everything, incl. countersigning and the **Admin → Reset demo data** menu).
 - API docs: **http://localhost:4000/api/docs**
 
 Published ports and bind addresses come from the shell or a root `.env` file: `POSTGRES_PORT` (5432),
@@ -202,16 +209,18 @@ application after changing jurisdiction schemas; old jurisdiction records requir
 
 ## Investor demo script
 
-1. **Sign in** → dashboard with three projects and their readiness.
-2. **Nordhavn Pier 7** → _Requirements_: edition resolved from the application date (BR18, July 2025); the climate
-   limit **fails** (8.1 vs 7.5 kg CO₂e/m²/yr) with the fix stated; set-aside rules explain why.
-3. **New project** → Germany → search "Karl-Marx-Allee" → review cadastral details, Berlin authority and demo heritage overlay → create.
-4. **Setup**: major renovation, GK3, private, application date 2026-02-10, 2,600 m². Review the demo documentation checklist; legal requirements need professional review.
-5. **Evidence**: upload a PDF for the fire strategy → _Proof in progress_; inspect the SHA-256 fingerprint.
-6. **Materials**: select _Mineral wool board CI_ (Euroclass A1, qualified supplier); compare the unclassified sample → link the selected product as insulation evidence.
-7. **Tingbjerg Block C** → _Funding_: Landsbyggefonden eligibility and missing information requirements.
-8. **Passport**: issue a version, show the fingerprint chain, print the formal statement, download JSON.
-9. **Reset demo** to start again.
+1. **Sign in as the client** → dashboard: steps 1–9, status filters, three projects.
+2. **Nordhavn Pier 7** → _Requirements_: BR18 July 2025; the climate limit **fails** (8.1 vs 7.5) and readiness is
+   capped at 60 %. Each rule card shows "Rule v2025.07 · signed off · next review".
+3. _Materials_: **Swap to recommended** on the CEM I concrete (expired EPD) → the climate check re-runs (≈ 7.35) and
+   the ring moves. Add an EPREL product by registration number (e.g. `1458203`).
+4. _Funding_: the EIFO green loan qualifies, with its paperwork; Landsbyggefonden is listed as not applicable.
+5. **Tingbjerg Block C** is awaiting review: the lock banner shows the project is read-only.
+6. **Sign in as the Head of Compliance** → review console: KPIs and the queue with its deadline → open the
+   submission → _Accept all passing rules_, verify each document → **Approve & issue passport**.
+7. **Back as the client** → _Verified passport_: seal, EU core, public verification page; create a share link and
+   open it in a private window, then revoke it and check the access log.
+8. **Admin → Reset demo data** (as `gw-admin@`) to start again.
 
 ## Commands
 
@@ -228,20 +237,26 @@ application after changing jurisdiction schemas; old jurisdiction records requir
 | `npm run db:migrate`                | `prisma migrate deploy`                                                    |
 | `npm run db:seed` / `db:reset`      | Idempotent demo seed / reset demo data (requires a built backend)          |
 | `npm run docker:up` / `docker:down` | Compose shortcuts                                                          |
+| `npm run warm [-- <url>]`           | Wait for the API, then pre-load the main pages after a (re)start           |
 
 ## Environment variables
 
 `backend/.env.example` (development defaults, loaded by compose and scripts; override in `backend/.env`):
 
-| Variable                                                       | Notes                                                           |
-| -------------------------------------------------------------- | --------------------------------------------------------------- |
-| `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`            | Used by the postgres container and to build the connection URL  |
-| `POSTGRES_HOST`, `POSTGRES_PORT`                               | `localhost:5432` on the host; compose sets `postgres:5432`      |
-| `DATABASE_URL`                                                 | Optional; overrides the `POSTGRES_*` values                     |
-| `API_PORT`, `JWT_SECRET`, `SESSION_TTL_HOURS`, `COOKIE_SECURE` | `JWT_SECRET` ≥ 32 chars; `COOKIE_SECURE=true` behind HTTPS      |
-| `CORS_ORIGINS`                                                 | Only for direct browser→API calls (the frontend is same-origin) |
-| `DEMO_MODE`, `DEMO_USER_EMAIL`, `DEMO_USER_PASSWORD`           | Demo reset endpoint and seeded account                          |
-| `UPLOAD_DIR`, `SWAGGER_ENABLED`                                | Evidence storage path; OpenAPI UI                               |
+| Variable                                                                                           | Notes                                                           |
+| -------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB`                                                | Used by the postgres container and to build the connection URL  |
+| `POSTGRES_HOST`, `POSTGRES_PORT`                                                                   | `localhost:5432` on the host; compose sets `postgres:5432`      |
+| `DATABASE_URL`                                                                                     | Optional; overrides the `POSTGRES_*` values                     |
+| `API_PORT`, `JWT_SECRET`, `SESSION_TTL_HOURS`, `COOKIE_SECURE`                                     | `JWT_SECRET` ≥ 32 chars; `COOKIE_SECURE=true` behind HTTPS      |
+| `CORS_ORIGINS`                                                                                     | Only for direct browser→API calls (the frontend is same-origin) |
+| `DEMO_MODE`, `DEMO_USER_EMAIL`, `DEMO_USER_PASSWORD`                                               | Demo reset endpoint and seeded account                          |
+| `UPLOAD_DIR`, `SWAGGER_ENABLED`                                                                    | Evidence storage path; OpenAPI UI                               |
+| `PUBLIC_APP_URL`                                                                                   | Web origin used in share links                                  |
+| `EPREL_API_URL`, `EPREL_API_KEY`, `EXTERNAL_TIMEOUT_MS`                                            | EPREL lookup is keyless; a key enables search                   |
+| `ECOVADIS_API_URL`, `_USERNAME`, `_PASSWORD`, `_TOKEN_PATH`, `_SCORECARD_PATH`                     | Licensed EcoVadis API; unset → suppliers "Not rated"            |
+| `SEAL_PRIVATE_KEY`, `SEAL_KEY_ID`                                                                  | Ed25519 PKCS#8 PEM; unset → development key + warning           |
+| `QTSP_CSC_URL`, `QTSP_CLIENT_ID`, `QTSP_CLIENT_SECRET`, `QTSP_CREDENTIAL_ID`, `QTSP_PROVIDER_NAME` | Qualified seal via a QTSP (CSC API v2)                          |
 
 `frontend/.env.example`: `API_INTERNAL_URL` — where Next.js forwards `/api/v1/*` (**build-time** for Docker images;
 compose passes `http://backend:4000`). Compose host settings (`POSTGRES_PORT`, `BACKEND_PORT`, `FRONTEND_PORT`,
@@ -295,8 +310,16 @@ updates).
   verification. Funding is modelled for Denmark only (Landsbyggefonden).
 - **Material & supplier catalog** is sample data with illustrative EPD numbers; validity is evaluated against
   today's date, so some records are intentionally expired.
-- Auth is MVP-level: no sign-up, password reset, roles, rate limiting or CSRF tokens (SameSite=Lax cookie only).
-- Evidence is stored on local disk / a Docker volume; "verified" is a self-attestation flag, not third-party review.
+- Auth is MVP-level: no sign-up, password reset, rate limiting or CSRF tokens (SameSite=Lax cookie only). Roles and
+  organisations exist (client member/admin, Green Wave analyst/head/admin) but are managed in the database/seed.
+- Evidence is stored on local disk / a Docker volume. Verification is a Green Wave reviewer decision, not a
+  third-party certification.
+- **EcoVadis**: the client is implemented against a licensed API whose exact paths come with the licence
+  (configurable). Without credentials no ratings exist — unrated suppliers count 25 in the sustainability score.
+- **Seal**: advanced electronic seal under GreenForce's own Ed25519 key (JWKS at `/api/v1/public/seal/keys`). A
+  qualified seal needs a QTSP contract; the CSC API v2 adapter is in place but untested against a real QTSP.
+- **Sustainability grade** weights are an illustrative preview until signed off.
+- Cost estimation is hidden until real cost data exists.
 - The formal statement is printable HTML (browser print to PDF), not a signed PDF.
 - Demo seeding runs through the services and is not one transaction; if it fails midway, run `npm run db:reset`.
 - The migrate image (~1.4 GB) reuses the build stage with the Prisma CLI; the API runtime image is ~440 MB.

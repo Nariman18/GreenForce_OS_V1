@@ -28,6 +28,7 @@ function input(
     property: property(sourceRef),
     evidence: [],
     selectedMaterials: [],
+    ruleSignOffs: new Map(),
     today: '2026-10-26',
     ...extra,
   };
@@ -36,7 +37,11 @@ function input(
 const rule = (result: ReturnType<typeof evaluate>, id: string) =>
   result.rules.find((entry) => entry.ruleId === id)!;
 
-const evidenceItem = (ruleId: string, requirementKey: string, verified = false): EvidenceItem => ({
+const evidenceItem = (
+  ruleId: string,
+  requirementKey: string,
+  reviewStatus: EvidenceItem['reviewStatus'] = 'PROVIDED',
+): EvidenceItem => ({
   id: crypto.randomUUID(),
   ruleId,
   requirementKey,
@@ -48,8 +53,10 @@ const evidenceItem = (ruleId: string, requirementKey: string, verified = false):
   sha256: 'a'.repeat(64),
   note: null,
   materialId: null,
-  verified,
-  verifiedAt: null,
+  reviewStatus,
+  reviewNote: null,
+  reviewedBy: reviewStatus === 'PROVIDED' ? null : 'Reviewer',
+  reviewedAt: reviewStatus === 'PROVIDED' ? null : '2026-10-02T10:00:00.000Z',
   uploadedBy: 'Test',
   createdAt: '2026-10-01T10:00:00.000Z',
 });
@@ -185,7 +192,7 @@ describe('Denmark — Landsbyggefonden', () => {
         'dk-tingbjerg-12',
         setup,
         { jurisdiction: 'DK' },
-        { evidence: [evidenceItem('DK-FUND-LBF', 'helhedsplan', true)] },
+        { evidence: [evidenceItem('DK-FUND-LBF', 'helhedsplan', 'VERIFIED')] },
       ),
     );
     const lbf = rule(result, 'DK-FUND-LBF');
@@ -274,6 +281,8 @@ describe('Germany — documentation and project targets', () => {
       epdValid: true,
       supplierCounted: true,
       attributes: { euroclass: 'A1' },
+      quantity: null,
+      replaced: null,
     };
     expect(materialFits(base, insulation, evaluate(base))).toEqual([
       expect.objectContaining({ ruleId: 'DE-FIRE', result: 'PASS' }),
@@ -294,17 +303,54 @@ describe('verdicts and readiness', () => {
     expect(rule(complete, 'DE-HERITAGE').verdict).toBe('PACK_COMPLETE');
   });
 
-  it('averages the three readiness components', () => {
-    const result = evaluate(
+  it('weights readiness toward proof and checks, counting a provided document half', () => {
+    const measurements = { jurisdiction: 'DK', lcaGwpTotal: 7, energyDemandKwh: 30 } as const;
+    const base = input('dk-nordhavn-sandkaj-7', NORDHAVN_OFFICE, measurements);
+    const { rulesDecided, proofProvided, proofVerified, checksPassing, overall, capped } =
+      evaluate(base).readiness;
+    expect(capped).toBe(false);
+    expect(proofProvided.done).toBe(0);
+    expect(overall).toBe(Math.round(0.2 * rulesDecided.pct + 0.4 * 0 + 0.4 * checksPassing.pct));
+
+    const provided = evaluate({ ...base, evidence: [evidenceItem('DK-LCA-DOC', 'lca-report')] }).readiness;
+    const verified = evaluate({
+      ...base,
+      evidence: [evidenceItem('DK-LCA-DOC', 'lca-report', 'VERIFIED')],
+    }).readiness;
+    expect(provided.proofProvided.done).toBe(1);
+    expect(provided.proofVerified.done).toBe(0);
+    expect(verified.proofVerified.done).toBe(1);
+    // One verified document is worth exactly two provided ones.
+    const step = (0.4 * 100) / proofVerified.total;
+    expect(verified.overall - overall).toBeCloseTo(step, -0.5);
+    expect(provided.overall - overall).toBeCloseTo(step / 2, -0.5);
+    expect(computeReadiness([])).toMatchObject({ overall: 100, capped: false });
+  });
+
+  it('caps readiness at 60% while any rule fails', () => {
+    const failing = evaluate(
       input('dk-nordhavn-sandkaj-7', NORDHAVN_OFFICE, {
         jurisdiction: 'DK',
-        lcaGwpTotal: 7,
+        lcaGwpTotal: 8.1,
         energyDemandKwh: 30,
       }),
     );
-    const { rulesDecided, proofIn, checksPassing, overall } = result.readiness;
-    expect(overall).toBe(Math.round((rulesDecided.pct + proofIn.pct + checksPassing.pct) / 3));
-    expect(computeReadiness([])).toMatchObject({ overall: 100 });
+    expect(rule(failing, 'DK-LCA-LIMIT').verdict).toBe('FAILS');
+    expect(failing.readiness.overall).toBeLessThanOrEqual(60);
+  });
+
+  it('does not count a rejected document as provided', () => {
+    const base = input(
+      'de-berlin-karl-marx-allee-12',
+      { jurisdiction: 'DE', projectNature: 'major_renovation', applicationDate: '2026-02-01' },
+      { jurisdiction: 'DE' },
+    );
+    const rejected = evaluate({
+      ...base,
+      evidence: [evidenceItem('DE-HERITAGE', 'heritage-consent', 'REJECTED')],
+    });
+    expect(rule(rejected, 'DE-HERITAGE').verdict).toBe('PROOF_MISSING');
+    expect(rule(rejected, 'DE-HERITAGE').evidence[0]?.status).toBe('REJECTED');
   });
 
   it('counts every rule checked exactly once', () => {

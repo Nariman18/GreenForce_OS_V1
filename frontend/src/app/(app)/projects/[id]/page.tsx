@@ -4,17 +4,19 @@ import { VERDICT_LABELS, VERDICTS } from '@greenforce/shared';
 import { FixList } from '@/components/fix-list';
 import { OverlayList, PropertyFacts, SourceNote } from '@/components/property-facts';
 import { ReadinessPanel } from '@/components/readiness-panel';
+import { SustainabilityCard } from '@/components/sustainability-card';
 import { Alert, ErrorState, Skeleton } from '@/components/ui/feedback';
 import { ButtonLink } from '@/components/ui/button';
 import { Card, CardBody, CardHeader } from '@/components/ui/card';
 import { VerdictBadge } from '@/components/verdict-badge';
-import { useCompliance, useProject } from '@/lib/queries';
+import { useCompliance, useProject, useSustainability } from '@/lib/queries';
 import { useProjectId } from './project-context';
 
 export default function ProjectOverviewPage() {
   const id = useProjectId();
   const project = useProject(id);
   const compliance = useCompliance(id);
+  const sustainability = useSustainability(id);
   if (!project.data) return null;
   const result = compliance.data;
   const setupEmpty = Object.keys(project.data.setup).length <= 1;
@@ -58,12 +60,13 @@ export default function ProjectOverviewPage() {
         <Card>
           <CardHeader
             title="Compliance readiness"
-            description="Rules decided · proof in · computed checks passing"
+            description="Rules decided 20% · proof 40% · computed checks 40%"
           />
           <CardBody>
             {result ? <ReadinessPanel readiness={result.readiness} /> : <Skeleton className="h-28" />}
           </CardBody>
         </Card>
+        {sustainability.data && <SustainabilityCard score={sustainability.data} />}
         <Card>
           <CardHeader title="Rules at a glance" />
           <CardBody>

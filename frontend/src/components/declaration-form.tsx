@@ -12,7 +12,8 @@ export type FieldDef =
   | { name: string; label: string; hint?: string; type: 'select'; options: Record<string, string> }
   | { name: string; label: string; hint?: string; type: 'boolean'; trueLabel: string; falseLabel: string }
   | { name: string; label: string; hint?: string; type: 'number'; unit: string; step?: string }
-  | { name: string; label: string; hint?: string; type: 'date' };
+  | { name: string; label: string; hint?: string; type: 'date' }
+  | { name: string; label: string; hint?: string; type: 'text'; placeholder?: string };
 
 /** Empty inputs mean "not declared" — the shared schemas model that as an absent (undefined) field. */
 const toOptional = (value: unknown) => (value === '' || value === null ? undefined : value);
@@ -27,6 +28,8 @@ interface DeclarationFormProps<T extends FieldValues> {
   submitLabel: string;
   onSubmit: (values: T) => Promise<unknown>;
   successMessage: string;
+  /** Why the form is read-only (locked for review, staff, role) — fields are disabled and the reason shown. */
+  readOnlyReason?: string | null;
 }
 
 /**
@@ -40,6 +43,7 @@ export function DeclarationForm<T extends FieldValues>({
   submitLabel,
   onSubmit,
   successMessage,
+  readOnlyReason,
 }: DeclarationFormProps<T>) {
   const {
     register,
@@ -60,7 +64,7 @@ export function DeclarationForm<T extends FieldValues>({
 
   return (
     <form onSubmit={submit} noValidate className="space-y-5">
-      <div className="grid gap-x-5 gap-y-4 sm:grid-cols-2">
+      <fieldset disabled={Boolean(readOnlyReason)} className="grid gap-x-5 gap-y-4 sm:grid-cols-2">
         {fields.map((field) => {
           const error = errors[field.name]?.message;
           return (
@@ -111,23 +115,35 @@ export function DeclarationForm<T extends FieldValues>({
                     return (
                       <Input type="date" {...props} {...register(field.name, { setValueAs: toOptional })} />
                     );
+                  case 'text':
+                    return (
+                      <Input
+                        placeholder={field.placeholder}
+                        {...props}
+                        {...register(field.name, { setValueAs: toOptional })}
+                      />
+                    );
                 }
               }}
             </Field>
           );
         })}
-      </div>
+      </fieldset>
       {errors.root?.message && <Alert tone="danger">{errors.root.message}</Alert>}
-      <div className="flex flex-wrap items-center gap-3">
-        <Button type="submit" loading={isSubmitting}>
-          {submitLabel}
-        </Button>
-        {isSubmitSuccessful && !isDirty && !errors.root && (
-          <span role="status" className="flex items-center gap-1.5 text-sm text-pine-700">
-            <CheckCircle2 className="size-4" aria-hidden /> {successMessage}
-          </span>
-        )}
-      </div>
+      {readOnlyReason ? (
+        <p className="text-sm text-muted">{readOnlyReason}</p>
+      ) : (
+        <div className="flex flex-wrap items-center gap-3">
+          <Button type="submit" loading={isSubmitting}>
+            {submitLabel}
+          </Button>
+          {isSubmitSuccessful && !isDirty && !errors.root && (
+            <span role="status" className="flex items-center gap-1.5 text-sm text-pine-700">
+              <CheckCircle2 className="size-4" aria-hidden /> {successMessage}
+            </span>
+          )}
+        </div>
+      )}
     </form>
   );
 }

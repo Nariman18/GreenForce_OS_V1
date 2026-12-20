@@ -6,7 +6,8 @@ import { Card, CardBody, CardHeader } from '@/components/ui/card';
 import { EmptyState, ErrorState, PageSkeleton } from '@/components/ui/feedback';
 import { ProgressBar } from '@/components/ui/progress';
 import { VerdictBadge } from '@/components/verdict-badge';
-import { useCompliance, useProjectMaterials } from '@/lib/queries';
+import { useProjectEditable } from '@/lib/access';
+import { useCompliance, useProject, useProjectMaterials } from '@/lib/queries';
 import { useProjectId } from '../project-context';
 import { RequirementRow } from './requirement-row';
 
@@ -14,6 +15,8 @@ export default function EvidencePage() {
   const id = useProjectId();
   const compliance = useCompliance(id);
   const materials = useProjectMaterials(id);
+  const project = useProject(id);
+  const { editable } = useProjectEditable(project.data);
 
   if (compliance.isPending) return <PageSkeleton />;
   if (compliance.isError) return <ErrorState error={compliance.error} onRetry={() => compliance.refetch()} />;
@@ -22,7 +25,11 @@ export default function EvidencePage() {
   const rules = result.rules.filter((rule) => rule.applicability === 'APPLIES' && rule.evidence.length > 0);
   const selected =
     materials.data?.recommendations.filter((entry) => entry.selected).map((entry) => entry.material) ?? [];
-  const { proofIn } = result.readiness;
+  const { proofProvided, proofVerified } = result.readiness;
+  const bars = [
+    { label: 'Provided', part: proofProvided },
+    { label: 'Verified by Green Wave', part: proofVerified },
+  ];
 
   return (
     <div className="space-y-6">
@@ -31,18 +38,22 @@ export default function EvidencePage() {
           <div>
             <h2 className="font-semibold">Requirement → Evidence → Status</h2>
             <p className="mt-0.5 text-sm text-muted">
-              Every document is fingerprinted with SHA-256 on upload, so the passport can prove what was
-              submitted.
+              Every document is fingerprinted with SHA-256 on upload. Only a Green Wave reviewer can verify a
+              document — submit the project for review when everything is provided.
             </p>
           </div>
-          <div className="w-full sm:w-64">
-            <div className="mb-1 flex justify-between text-sm">
-              <span className="font-medium">Proof in</span>
-              <span className="tabular-nums text-muted">
-                {proofIn.done}/{proofIn.total} · {proofIn.pct}%
-              </span>
-            </div>
-            <ProgressBar value={proofIn.pct} label="Proof in" />
+          <div className="w-full space-y-2 sm:w-72">
+            {bars.map(({ label, part }) => (
+              <div key={label}>
+                <div className="mb-1 flex justify-between text-sm">
+                  <span className="font-medium">{label}</span>
+                  <span className="tabular-nums text-muted">
+                    {part.done}/{part.total} · {part.pct}%
+                  </span>
+                </div>
+                <ProgressBar value={part.pct} label={label} />
+              </div>
+            ))}
           </div>
         </div>
       </Card>
@@ -62,7 +73,8 @@ export default function EvidencePage() {
               description={
                 <>
                   <span className="font-mono">{rule.code}</span> ·{' '}
-                  {rule.evidence.filter((e) => e.status !== 'MISSING').length}/{rule.evidence.length} provided
+                  {rule.evidence.filter((e) => e.status === 'PROVIDED' || e.status === 'VERIFIED').length}/
+                  {rule.evidence.length} provided
                 </>
               }
               action={<VerdictBadge verdict={rule.verdict} />}
@@ -75,6 +87,7 @@ export default function EvidencePage() {
                   ruleId={rule.ruleId}
                   entry={entry}
                   selectedMaterials={selected}
+                  editable={editable}
                 />
               ))}
             </CardBody>

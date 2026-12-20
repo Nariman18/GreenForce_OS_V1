@@ -30,6 +30,12 @@ async function toApiError(response: Response): Promise<ApiRequestError> {
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
 /**
+ * Every request gives up after this long (CTO feedback P1-05): a cold or stuck backend turns into an error state with
+ * "Try again" instead of an endless spinner.
+ */
+export const REQUEST_TIMEOUT_MS = 20_000;
+
+/**
  * Same-origin fetch wrapper for the GreenForce API. Paths come from `apiPaths` in @greenforce/shared.
  * A 401 outside the auth endpoints sends the user to sign in again.
  */
@@ -42,12 +48,16 @@ export async function apiRequest<T>(method: Method, path: string, body?: unknown
       credentials: 'same-origin',
       headers: body !== undefined && !isForm ? { 'Content-Type': 'application/json' } : undefined,
       body: body === undefined ? undefined : isForm ? body : JSON.stringify(body),
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
-  } catch {
+  } catch (error) {
+    const timedOut = error instanceof DOMException && error.name === 'TimeoutError';
     throw new ApiRequestError({
       statusCode: 0,
-      error: 'Network',
-      message: 'Cannot reach the GreenForce API',
+      error: timedOut ? 'Timeout' : 'Network',
+      message: timedOut
+        ? 'The server did not respond in time — it may be starting up. Try again in a moment.'
+        : 'Cannot reach the GreenForce API',
     });
   }
 

@@ -30,6 +30,18 @@ export interface EngineMaterial {
   epdValid: boolean;
   supplierCounted: boolean;
   attributes: { euroclass?: string; fireRatingMinutes?: number };
+  /** Quantity in the declared unit, when recorded with the selection. */
+  quantity: number | null;
+  /** The material this one replaced via "Swap to recommended" (used to recompute embodied carbon). */
+  replaced: { name: string; gwp: number | null } | null;
+}
+
+/** Head of Compliance sign-off of a rule version (rules are code; sign-offs are data). */
+export interface RuleSignOffRecord {
+  version: string;
+  signedOffBy: string;
+  signedOffAt: string;
+  nextReviewAt: string;
 }
 
 /** Everything the engine evaluates. Built from persisted state; the engine itself does no I/O. */
@@ -40,6 +52,8 @@ export interface EvaluationInput {
   property: { data: PropertyData; overlays: Overlay[] };
   evidence: EvidenceItem[];
   selectedMaterials: EngineMaterial[];
+  /** Sign-offs keyed by rule id (latest per rule). */
+  ruleSignOffs: ReadonlyMap<string, RuleSignOffRecord>;
   /** ISO date used for validity checks; injected for deterministic tests. */
   today: string;
 }
@@ -74,6 +88,8 @@ export interface RuleDefinition<C> {
   /** Plain-language statement of what the rule demands. */
   requirement: string;
   citation: string;
+  /** Rule version; defaults to the ruleset's version. Sign-offs are recorded per version. */
+  version?: string;
   /** When true (default) the rule cannot be decided until an edition is resolved. */
   requiresEdition?: boolean;
   applicability(ctx: C): ApplicabilityResult;
@@ -88,6 +104,8 @@ export interface RuleDefinition<C> {
 
 export interface Ruleset<C> {
   jurisdiction: Jurisdiction;
+  /** Version of the rule pack; a rule without its own version inherits this. */
+  version: string;
   basisLabel: string;
   editions: EditionDef[];
   /** The declared date that selects the edition, if any. */

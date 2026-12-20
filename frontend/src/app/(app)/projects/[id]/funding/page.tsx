@@ -62,10 +62,10 @@ function ContractorQuestions() {
     },
     {
       question: 'Can I document it?',
-      answer: readiness.proofIn.pct === 100 ? 'yes' : 'open',
-      detail: `${readiness.proofIn.done}/${readiness.proofIn.total} required documents in.`,
+      answer: readiness.proofVerified.pct === 100 ? 'yes' : 'open',
+      detail: `${readiness.proofProvided.done}/${readiness.proofProvided.total} required documents provided, ${readiness.proofVerified.done} verified by Green Wave.`,
     },
-    { question: 'What will it cost?', answer: 'future', detail: 'Cost estimation is on the roadmap.' },
+    // "What will it cost?" is hidden until real cost data exists (CTO feedback P2-12) — no mock figures.
     {
       question: 'Can I get funding?',
       answer: programs.some((program) => program.status === 'ELIGIBLE')
@@ -178,6 +178,24 @@ export default function FundingPage() {
               </CardBody>
             </Card>
           ))
+        )}
+        {funding.data.notApplicable.length > 0 && (
+          <Card>
+            <CardHeader
+              title="Checked, not applicable"
+              description="Programmes GreenForce checked for this project."
+            />
+            <CardBody>
+              <ul className="space-y-1.5 text-sm">
+                {funding.data.notApplicable.map((program) => (
+                  <li key={program.name}>
+                    <span className="font-medium">{program.name}</span> —{' '}
+                    <span className="text-muted">{program.reason}</span>
+                  </li>
+                ))}
+              </ul>
+            </CardBody>
+          </Card>
         )}
         <p className="text-xs text-muted">{funding.data.note}</p>
       </div>
